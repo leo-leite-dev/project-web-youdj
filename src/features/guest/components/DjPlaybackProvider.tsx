@@ -12,18 +12,20 @@ interface PlaybackContainer extends HTMLElement {
 export function DjPlaybackProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<PlaybackQueue | null>(null)
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null)
+  const [currentTrack, setCurrentTrack] = useState<QueueTrack | null>(null)
   const [playedTrackIds, setPlayedTrackIds] = useState<ReadonlySet<string>>(() => new Set())
   const [hasPlaybackStarted, setHasPlaybackStarted] = useState(false)
   const [fullViewRoomId, setFullViewRoomId] = useState<string | null>(null)
 
-  const registerQueue = useCallback((roomId: string, tracks: QueueTrack[], onTrackStarted: (requestId: string) => void) => {
-    setQueue((current) => current?.roomId === roomId && current.tracks === tracks && current.onTrackStarted === onTrackStarted ? current : { roomId, tracks, onTrackStarted })
+  const registerQueue = useCallback((roomId: string, tracks: QueueTrack[], playbackMode: 'fifo' | 'mixer', onTrackStarted: (requestId: string) => void) => {
+    setQueue((current) => current?.roomId === roomId && current.tracks === tracks && current.playbackMode === playbackMode && current.onTrackStarted === onTrackStarted ? current : { roomId, tracks, playbackMode, onTrackStarted })
   }, [])
   const setFullView = useCallback((roomId: string, active: boolean) => {
     setFullViewRoomId((current) => active ? roomId : current === roomId ? null : current)
   }, [])
-  const updatePlayback = useCallback((currentId: string | null, playedIds: ReadonlySet<string>, hasStarted: boolean) => {
+  const updatePlayback = useCallback((currentId: string | null, playedIds: ReadonlySet<string>, hasStarted: boolean, track: QueueTrack | null) => {
     setCurrentTrackId(currentId)
+    setCurrentTrack(track)
     setPlayedTrackIds(new Set(playedIds))
     setHasPlaybackStarted(hasStarted)
   }, [])
@@ -31,13 +33,14 @@ export function DjPlaybackProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({
     queue,
     currentTrackId,
+    currentTrack,
     playedTrackIds,
     hasPlaybackStarted,
     fullViewRoomId,
     registerQueue,
     setFullView,
     updatePlayback,
-  }), [queue, currentTrackId, playedTrackIds, hasPlaybackStarted, fullViewRoomId, registerQueue, setFullView, updatePlayback])
+  }), [queue, currentTrackId, currentTrack, playedTrackIds, hasPlaybackStarted, fullViewRoomId, registerQueue, setFullView, updatePlayback])
 
   return <DjPlaybackContext.Provider value={value}>
     {children}
@@ -58,8 +61,8 @@ export function DjPlaybackHost() {
   ))
   const playerTracks = playback?.queue && playback.queue.roomId === playerRoomId ? playback.queue.tracks : []
   const updatePlayback = playback?.updatePlayback
-  const handlePlayerPlaybackChange = useCallback((currentId: string | null, playedIds: ReadonlySet<string>, hasStarted: boolean) => {
-    updatePlayback?.(currentId, playedIds, hasStarted)
+  const handlePlayerPlaybackChange = useCallback((currentId: string | null, playedIds: ReadonlySet<string>, hasStarted: boolean, currentTrack: QueueTrack | null) => {
+    updatePlayback?.(currentId, playedIds, hasStarted, currentTrack)
   }, [updatePlayback])
 
   useLayoutEffect(() => {
@@ -79,6 +82,7 @@ export function DjPlaybackHost() {
     {playback && shouldRenderPlayer && playerRoomId && createPortal(<DjQueuePlayer
     roomId={playerRoomId}
     tracks={playerTracks}
+    playbackMode={playback.queue?.roomId === playerRoomId ? playback.queue.playbackMode : 'fifo'}
     active={playback.fullViewRoomId === playerRoomId}
     mode={playback.fullViewRoomId === playerRoomId ? 'full' : 'mini'}
     onPlaybackQueueChange={handlePlayerPlaybackChange}

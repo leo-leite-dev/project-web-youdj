@@ -1,4 +1,5 @@
 export type RoomStatus = 'active' | 'paused'
+export type RoomPlaybackMode = 'fifo' | 'mixer'
 
 export interface RoomMusicPreferences {
   surpriseMode: boolean

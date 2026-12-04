@@ -3,10 +3,13 @@ import { getRoomErrorMessage } from '../../rooms/lib/roomErrors'
 import { createDjMusicQueueStore, type DjMusicQueueStore, type QueueTrack } from '../services/djMusicQueueStore'
 import type { YouTubePlayerFactory } from '../services/youtubeIframePlayer'
 import type { YoutubeVideo } from '../services/guestRequestApi'
+import type { RoomPlaybackMode } from '../../rooms/roomTypes'
 import { DjQueuePlayer } from './DjQueuePlayer'
 import { useDjPlaybackContext } from './useDjPlaybackContext'
 import { DjYoutubeSearchCard } from './DjYoutubeSearchCard'
 import { RefreshButton } from '../../../components/RefreshButton'
+import { chooseNextTrack } from '../lib/roomPlaybackStrategy'
+import { classifyYoutubeGenre } from '../lib/youtubeGenreClassifier'
 
 function getDirectAddErrorMessage(cause: unknown): string {
   const code = typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string' ? cause.code : null
@@ -15,7 +18,7 @@ function getDirectAddErrorMessage(cause: unknown): string {
   return getRoomErrorMessage(cause, 'Não foi possível adicionar a música à fila.')
 }
 
-export function DjMusicQueueSection({ roomId, roomCode, store: override, playerFactory, active = true }: { roomId: string; roomCode?: string; store?: DjMusicQueueStore; playerFactory?: YouTubePlayerFactory; active?: boolean }) {
+export function DjMusicQueueSection({ roomId, roomCode, store: override, playerFactory, active = true, playbackMode = 'fifo' }: { roomId: string; roomCode?: string; store?: DjMusicQueueStore; playerFactory?: YouTubePlayerFactory; active?: boolean; playbackMode?: RoomPlaybackMode }) {
   const playback = useDjPlaybackContext()
   const storeRef = useRef<DjMusicQueueStore | null>(override ?? null)
   const [tracks, setTracks] = useState<QueueTrack[]>([])
@@ -24,18 +27,34 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null)
+  const [currentTrack, setCurrentTrack] = useState<QueueTrack | null>(null)
   const [playedTrackIds, setPlayedTrackIds] = useState<ReadonlySet<string>>(() => new Set())
   const [playedRequestIds, setPlayedRequestIds] = useState<ReadonlySet<string>>(() => new Set())
   const loadingRef = useRef(false)
+  const retiringTrackIdsRef = useRef(new Set<string>())
   const registerQueue = playback?.registerQueue
   const setFullView = playback?.setFullView
   const recordPlayed = useCallback((requestId: string) => {
     const queueStore = storeRef.current
-    if (tracks.find((track) => track.requestId === requestId)?.source === 'dj') return
-    if (!queueStore?.markRequestPlayed) return
-    void queueStore.markRequestPlayed(roomId, requestId).then(() => {
-      setPlayedRequestIds((current) => new Set(current).add(requestId))
-    }).catch((cause: unknown) => setError(getRoomErrorMessage(cause, 'Não foi possível salvar o histórico de reprodução.')))
+    const track = tracks.find((item) => item.requestId === requestId)
+    if (!track || !queueStore || retiringTrackIdsRef.current.has(requestId)) return
+    retiringTrackIdsRef.current.add(requestId)
+    const retire = queueStore.retirePlayed
+      ? queueStore.retirePlayed(roomId, requestId)
+      : (async () => {
+          if (track.source === 'request') {
+            await queueStore.markRequestPlayed?.(roomId, requestId)
+          }
+          if (!queueStore.remove) throw new Error('A remoção da faixa tocada não está disponível.')
+          await queueStore.remove(roomId, requestId)
+        })()
+    void retire.then(() => {
+      setTracks((current) => current.filter((item) => item.requestId !== requestId))
+      if (track.source === 'request') setPlayedRequestIds((current) => new Set(current).add(requestId))
+    }).catch((cause: unknown) => {
+      retiringTrackIdsRef.current.delete(requestId)
+      setError(getRoomErrorMessage(cause, 'Não foi possível retirar a faixa tocada da fila.'))
+    })
   }, [roomId, tracks])
   const reload = useCallback(async (silent = false) => {
     if (loadingRef.current) return
@@ -44,7 +63,10 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     try {
       const queueStore = storeRef.current ?? createDjMusicQueueStore()
       storeRef.current = queueStore
-      const nextTracks = await queueStore.listByRoom(roomId)
+      const nextTracks = (await queueStore.listByRoom(roomId)).map((track) => {
+        if (track.genre || !track.videoId) return track
+        return { ...track, genre: classifyYoutubeGenre(track.artist) }
+      })
       setTracks((current) => JSON.stringify(current) === JSON.stringify(nextTracks) ? current : nextTracks)
       setLoaded(true)
       if (queueStore.listPlayedRequestIds) {
@@ -78,27 +100,28 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
   }, [active, loaded, reload])
 
   useEffect(() => {
-    if (loaded) registerQueue?.(roomId, tracks, recordPlayed)
-  }, [loaded, recordPlayed, registerQueue, roomId, tracks])
+    if (loaded) registerQueue?.(roomId, tracks, playbackMode, recordPlayed)
+  }, [loaded, playbackMode, recordPlayed, registerQueue, roomId, tracks])
   useLayoutEffect(() => {
     if (!setFullView) return
     setFullView(roomId, active)
     return () => setFullView(roomId, false)
   }, [active, roomId, setFullView])
 
-  const handlePlaybackQueueChange = useCallback((requestId: string | null, playedIds: ReadonlySet<string>) => {
+  const handlePlaybackQueueChange = useCallback((requestId: string | null, playedIds: ReadonlySet<string>, _hasStarted: boolean, track: QueueTrack | null) => {
     setCurrentTrackId(requestId)
+    setCurrentTrack(track)
     setPlayedTrackIds(new Set(playedIds))
   }, [])
 
   const hasGlobalPlayback = playback !== null
   const playbackForRoom = playback?.queue?.roomId === roomId ? playback : null
   const visibleCurrentTrackId = playbackForRoom?.currentTrackId ?? currentTrackId
+  const visibleCurrentTrack = playbackForRoom?.currentTrack ?? currentTrack
   const visiblePlayedTrackIds = new Set([...playedRequestIds, ...(playbackForRoom?.playedTrackIds ?? playedTrackIds)])
   const upcomingTracks = tracks.filter((track) => track.requestId !== visibleCurrentTrackId && !visiblePlayedTrackIds.has(track.requestId))
-  const currentQueueIndex = tracks.findIndex((track) => track.requestId === visibleCurrentTrackId)
-  const nextTrackCandidates = currentQueueIndex >= 0 ? tracks.slice(currentQueueIndex + 1) : tracks
-  const nextTrackId = nextTrackCandidates.find((track) => track.videoId !== null && /^[A-Za-z0-9_-]{11}$/.test(track.videoId) && !visiblePlayedTrackIds.has(track.requestId))?.requestId ?? null
+  const nextTrackSelection = chooseNextTrack(tracks, visibleCurrentTrackId, visiblePlayedTrackIds, playbackMode, visibleCurrentTrack)
+  const nextTrackId = nextTrackSelection.status === 'selected' ? nextTrackSelection.track.requestId : null
 
   async function move(index: number, direction: -1 | 1) {
     const target = index + direction
@@ -139,6 +162,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
         source: 'dj',
         title: video.title,
         artist: video.channel,
+        genre: classifyYoutubeGenre(video.channel),
         videoId: video.videoId,
         submittedUrl: null,
         guestName: 'DJ',
@@ -165,7 +189,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     </>}
     <div className={`room-queue-columns ${active ? '' : 'room-queue-columns--inactive'}`}>
     <div id="dj-playback-slot" className={`room-playback-slot ${active ? '' : 'room-playback-slot--mini'}`}>
-      {!hasGlobalPlayback && <DjQueuePlayer key="persistent-youtube-player" roomId={roomId} tracks={tracks} playerFactory={playerFactory} active={active} mode={active ? 'full' : 'mini'} onPlaybackQueueChange={handlePlaybackQueueChange} onTrackStarted={recordPlayed} />}
+      {!hasGlobalPlayback && <DjQueuePlayer key="persistent-youtube-player" roomId={roomId} tracks={tracks} playbackMode={playbackMode} playerFactory={playerFactory} active={active} mode={active ? 'full' : 'mini'} onPlaybackQueueChange={handlePlaybackQueueChange} onTrackStarted={recordPlayed} />}
     </div>
     {active && <aside className="room-queue-sidebar" aria-label="Fila e busca de músicas">
     <div className="room-upcoming-list">
@@ -175,7 +199,9 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
       const isNextTrack = track.requestId === nextTrackId
       return <li key={track.requestId} className={isNextTrack ? 'room-queue-track--next' : undefined} aria-current={isNextTrack ? 'true' : undefined}>
        <span className="w-7 font-mono text-sm text-fuchsia-200">{String(index + 1).padStart(2, '0')}</span>{track.videoId && <img src={`https://i.ytimg.com/vi/${track.videoId}/mqdefault.jpg`} alt="" className="h-14 w-24 rounded-md object-cover" loading="lazy"/>}
-       <div className="room-queue-track-copy"><p>{track.title}</p><p>{track.artist}</p></div>{isNextTrack && <span className="room-queue-next-badge">▷ Próxima</span>}
+        <div className="room-queue-track-copy"><p>{track.title}</p><p>{track.artist}</p>
+           <p className="mt-1 text-xs text-zinc-400">Gênero: {track.genre ? `${track.genre[0]?.toLocaleUpperCase('pt-BR')}${track.genre.slice(1)}` : 'Sem classificação'}</p>
+        </div>{isNextTrack && <span className="room-queue-next-badge">▷ Próxima</span>}
        {track.source === 'dj' && <span className="room-queue-source-badge">DJ</span>}
       <div className="room-queue-actions"><button type="button" aria-label={`Mover ${track.title} para cima`} title="Mover para cima" disabled={busy || index === 0} onClick={() => void move(index, -1)}>↑</button><button type="button" aria-label={`Mover ${track.title} para baixo`} title="Mover para baixo" disabled={busy || index === upcomingTracks.length - 1} onClick={() => void move(index, 1)}>↓</button><button type="button" aria-label="Remover" title={`Remover ${track.title}`} disabled={busy} onClick={() => void remove(track.requestId)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-5"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6" /></svg></button></div>
     </li>})}</ol>}

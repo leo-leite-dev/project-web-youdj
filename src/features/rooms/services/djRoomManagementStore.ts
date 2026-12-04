@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../../../integrations/supabase/client'
 import type { Database } from '../../../integrations/supabase/database.types'
 import { toRoomStatus } from '../lib/roomStatus'
-import type { RoomMusicPreferences } from '../roomTypes'
+import type { RoomMusicPreferences, RoomPlaybackMode } from '../roomTypes'
 
 export interface ManagedRoom {
   id: string
@@ -12,6 +12,7 @@ export interface ManagedRoom {
   djName: string
   accessRole: 'owner' | 'moderator'
   musicPreferences: RoomMusicPreferences
+  playbackMode: RoomPlaybackMode
 }
 
 export interface RoomModerator {
@@ -23,6 +24,7 @@ export interface RoomModerator {
 
 export interface DjRoomManagementStore {
   getRoom: (roomId: string) => Promise<ManagedRoom | null>
+  setPlaybackMode: (roomId: string, mode: RoomPlaybackMode) => Promise<void>
   listModerators: (roomId: string) => Promise<RoomModerator[]>
   inviteModerator: (roomId: string, email: string) => Promise<boolean>
   revokeModerator: (roomId: string, userId: string) => Promise<boolean>
@@ -54,7 +56,17 @@ class SupabaseDjRoomManagementStore implements DjRoomManagementStore {
         showNowPlaying: row.show_now_playing,
         showGuestRequests: row.show_guest_requests,
       },
+      playbackMode: row.playback_mode,
     }
+  }
+
+  async setPlaybackMode(roomId: string, mode: RoomPlaybackMode): Promise<void> {
+    const { data, error } = await this.client.rpc('dj_set_room_playback_mode', {
+      p_room_id: roomId,
+      p_mode: mode,
+    })
+    if (error) throw error
+    if (data !== true) throw new Error('O modo de reprodução não foi atualizado.')
   }
 
   async listModerators(roomId: string): Promise<RoomModerator[]> {

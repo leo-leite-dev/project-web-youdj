@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { AudioLines, ChevronDown, ChevronUp, Pause, Play, SkipForward, Volume2, VolumeX } from 'lucide-react'
 import type { QueueTrack } from '../services/djMusicQueueStore'
+import type { RoomPlaybackMode } from '../../rooms/roomTypes'
+import { chooseNextTrack } from '../lib/roomPlaybackStrategy'
 import { createYouTubeIframePlayer, type YouTubePlayerFactory, type YouTubePlayerHandle, type YouTubePlayerState } from '../services/youtubeIframePlayer'
 
 type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
@@ -52,23 +54,8 @@ function formatPlayerTime(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-function nextUnplayedTrack(tracks: QueueTrack[], currentId: string | null, playedIds: Set<string>): QueueTrack | undefined {
-  const currentIndex = currentId ? tracks.findIndex((track) => track.requestId === currentId) : -1
-  return tracks.slice(currentIndex + 1).find((track) => validVideoId(track.videoId) && !playedIds.has(track.requestId))
-}
-
 function firstPlayableTrack(tracks: QueueTrack[]): QueueTrack | undefined {
   return tracks.find((track) => validVideoId(track.videoId))
-}
-
-function nextQueueTrack(tracks: QueueTrack[], currentId: string | null, playedIds: Set<string>): QueueTrack | undefined {
-  const next = nextUnplayedTrack(tracks, currentId, playedIds)
-  if (next) return next
-  const currentStillInQueue = currentId !== null && tracks.some((track) => track.requestId === currentId)
-  if (!currentStillInQueue) {
-    return tracks.find((track) => validVideoId(track.videoId) && !playedIds.has(track.requestId)) ?? firstPlayableTrack(tracks)
-  }
-  return undefined
 }
 
 interface DjQueuePlayerProps {
@@ -77,11 +64,12 @@ interface DjQueuePlayerProps {
   playerFactory?: YouTubePlayerFactory
   active?: boolean
   mode?: 'full' | 'mini'
-  onPlaybackQueueChange?: (currentId: string | null, playedIds: ReadonlySet<string>, hasStarted: boolean) => void
+  playbackMode?: RoomPlaybackMode
+  onPlaybackQueueChange?: (currentId: string | null, playedIds: ReadonlySet<string>, hasStarted: boolean, currentTrack: QueueTrack | null) => void
   onTrackStarted?: (requestId: string) => void
 }
 
-export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIframePlayer, active = true, mode = 'full', onPlaybackQueueChange, onTrackStarted }: DjQueuePlayerProps) {
+export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIframePlayer, active = true, mode = 'full', playbackMode = 'fifo', onPlaybackQueueChange, onTrackStarted }: DjQueuePlayerProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const volumeControlRef = useRef<HTMLDivElement>(null)
   const titleWindowRef = useRef<HTMLParagraphElement>(null)
@@ -90,7 +78,7 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
   const currentIdRef = useRef<string | null>(readCurrentId(roomId))
   const tracksRef = useRef(tracks)
   const playedIdsRef = useRef(readPlayedIds(roomId))
-  const advanceToNextRef = useRef<() => void>(() => undefined)
+  const advanceToNextRef = useRef<(fromEnded?: boolean) => void>(() => undefined)
   const advancingRef = useRef(false)
   const aliveRef = useRef(true)
   const [currentId, setCurrentId] = useState<string | null>(() => readCurrentId(roomId))
@@ -110,7 +98,7 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
 
   useLayoutEffect(() => { tracksRef.current = tracks }, [tracks])
   useEffect(() => { playedIdsRef.current = playedIds }, [playedIds])
-  useEffect(() => { onPlaybackQueueChange?.(currentId, playedIds, hasStartedPlayback) }, [currentId, hasStartedPlayback, onPlaybackQueueChange, playedIds])
+  useEffect(() => { onPlaybackQueueChange?.(currentId, playedIds, hasStartedPlayback, currentTrack) }, [currentId, currentTrack, hasStartedPlayback, onPlaybackQueueChange, playedIds])
 
   useEffect(() => {
     if (!playerCreated) return
@@ -172,7 +160,7 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
     } catch {
       // Current track still remains in React state for this mounted room.
     }
-    onPlaybackQueueChange?.(track.requestId, new Set(playedIdsRef.current), true)
+    onPlaybackQueueChange?.(track.requestId, new Set(playedIdsRef.current), true, track)
     setError(null)
   }, [onPlaybackQueueChange, roomId])
 
@@ -219,8 +207,8 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
             advancingRef.current = false
             setStatus('paused')
           } else {
-            setStatus('ended')
-            if (!advancingRef.current) advanceToNextRef.current()
+            if (!advancingRef.current) advanceToNextRef.current(true)
+            else setStatus('loading')
           }
         },
         onError: (code: number) => {
@@ -253,15 +241,15 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
 
   const advanceToNext = useCallback(async () => {
     if (advancingRef.current) return
-    const next = nextQueueTrack(tracksRef.current, currentIdRef.current, playedIdsRef.current)
-    if (!next) {
+    const selection = chooseNextTrack(tracksRef.current, currentIdRef.current, playedIdsRef.current, playbackMode, currentTrack)
+    if (selection.status === 'empty') {
       advancingRef.current = false
       setStatus('ended')
       setError(null)
       return
     }
-    await loadTrack(next)
-  }, [loadTrack])
+    await loadTrack(selection.track)
+  }, [currentTrack, loadTrack, playbackMode])
   useEffect(() => { advanceToNextRef.current = () => { void advanceToNext() } }, [advanceToNext])
   useEffect(() => {
     aliveRef.current = true
@@ -325,13 +313,13 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
       return
     }
 
-    const next = nextQueueTrack(tracksRef.current, currentIdRef.current, playedIdsRef.current)
-    if (!next) {
+    const selection = chooseNextTrack(tracksRef.current, currentIdRef.current, playedIdsRef.current, playbackMode, currentTrack)
+    if (selection.status === 'empty') {
       setStatus('ended')
       setError('Não há outras músicas reproduzíveis na fila.')
       return
     }
-    await loadTrack(next)
+    await loadTrack(selection.track)
   }
 
   function pause() {
@@ -373,7 +361,8 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
   }
 
   const recoverableTrack = currentTrack ?? tracks.find((track) => track.requestId === currentId)
-  const nextTrack = nextQueueTrack(tracks, currentId, playedIds)
+  const nextTrackSelection = chooseNextTrack(tracks, currentId, playedIds, playbackMode, currentTrack)
+  const nextTrack = nextTrackSelection.status === 'selected' ? nextTrackSelection.track : undefined
   const showPlayer = active || playerCreated || currentId !== null
   const canStart = status === 'idle' && (nextTrack !== undefined || recoverableTrack !== undefined || firstPlayableTrack(tracks) !== undefined)
   const canContinue = status === 'paused' || status === 'error'

@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { AuthContext } from '../../features/auth/AuthContext'
 import type { DjPresenceStore } from '../../features/guest/services/djPresenceStore'
-import type { DjMusicQueueStore } from '../../features/guest/services/djMusicQueueStore'
+import type { DjMusicQueueStore, QueueTrack } from '../../features/guest/services/djMusicQueueStore'
 import type { YouTubePlayerCallbacks, YouTubePlayerFactory } from '../../features/guest/services/youtubeIframePlayer'
 import type { DjRequestStore } from '../../features/guest/services/djRequestStore'
 import type { DjRoomManagementStore, ManagedRoom } from '../../features/rooms/services/djRoomManagementStore'
@@ -17,11 +17,13 @@ const ownerRoom: ManagedRoom = {
   djName: 'Ana DJ',
   accessRole: 'owner',
   musicPreferences: { surpriseMode: true, showPlaylist: false, showNowPlaying: true, showGuestRequests: false },
+  playbackMode: 'fifo',
 }
 
 function renderManagement(room: ManagedRoom, requestStore: DjRequestStore, presenceStore: DjPresenceStore, queueStore?: DjMusicQueueStore, playerFactory?: YouTubePlayerFactory) {
   const roomManagementStore: DjRoomManagementStore = {
     getRoom: vi.fn().mockResolvedValue(room),
+    setPlaybackMode: vi.fn().mockResolvedValue(undefined),
     listModerators: vi.fn().mockResolvedValue([]),
     inviteModerator: vi.fn().mockResolvedValue(true),
     revokeModerator: vi.fn().mockResolvedValue(true),
@@ -110,6 +112,80 @@ describe('DjRoomManagementPage', () => {
     expect(await screen.findByRole('heading', { name: /Convidados da sala.*2 online/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Conceder VIP' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Revogar VIP' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Fila e Player' }))
+    expect(await screen.findByText(/somente o proprietário pode alterar/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Modo da fila')).not.toBeInTheDocument()
+  })
+
+  it('lets the owner persist a room playback mode', async () => {
+    const stores = fakeStores()
+    const managementStore = renderManagement(ownerRoom, stores.requestStore, stores.presenceStore)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Fila e Player' }))
+    fireEvent.change(await screen.findByLabelText('Modo da fila'), { target: { value: 'mixer' } })
+
+    await waitFor(() => expect(managementStore.setPlaybackMode).toHaveBeenCalledWith(ownerRoom.id, 'mixer'))
+    await waitFor(() => expect(screen.getByLabelText('Modo da fila')).toHaveValue('mixer'))
+  })
+
+  it('smokes Mixer end-to-end: mode toggle, automatic genre classification, then retires only on PLAYING', async () => {
+    const stores = fakeStores()
+    const tracks: QueueTrack[] = [
+      { requestId: 'request-a', source: 'request', title: 'Faixa atual', artist: 'Gusttavo Lima', videoId: 'abcdefghijk', submittedUrl: null, guestName: 'Ana', genre: null },
+      { requestId: 'request-b', source: 'request', title: 'Pedido FIFO', artist: 'Queen', videoId: 'abcdefghijl', submittedUrl: null, guestName: 'Bia', genre: 'rock' },
+      { requestId: 'request-c', source: 'request', title: 'Pedido semelhante', artist: 'Artista C', videoId: 'abcdefghijm', submittedUrl: null, guestName: 'Caio', genre: 'sertanejo universitário' },
+    ]
+    const remainingTracks = [...tracks]
+    const queueStore: DjMusicQueueStore = {
+      listByRoom: vi.fn(async () => [...remainingTracks]),
+      addYoutubeTrack: vi.fn(),
+      retirePlayed: vi.fn(async (_roomId, requestId) => {
+        const index = remainingTracks.findIndex((item) => item.requestId === requestId)
+        if (index >= 0) remainingTracks.splice(index, 1)
+      }),
+      reorder: vi.fn(),
+      remove: vi.fn(),
+    }
+    let playerCallbacks: YouTubePlayerCallbacks | undefined
+    const player = {
+      playVideo: vi.fn(),
+      pauseVideo: vi.fn(),
+      loadVideoById: vi.fn(),
+      getCurrentTime: vi.fn(() => 0),
+      getDuration: vi.fn(() => 180),
+      getVolume: vi.fn(() => 100),
+      setVolume: vi.fn(),
+      seekTo: vi.fn(),
+      destroy: vi.fn(),
+    }
+    const playerFactory: YouTubePlayerFactory = vi.fn(async (_element, _videoId, callbacks) => {
+      playerCallbacks = callbacks
+      return player
+    })
+    const managementStore = renderManagement(ownerRoom, stores.requestStore, stores.presenceStore, queueStore, playerFactory)
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Fila e Player' }))
+    const playbackMode = await screen.findByLabelText('Modo da fila')
+    fireEvent.change(playbackMode, { target: { value: 'mixer' } })
+    await waitFor(() => expect(managementStore.setPlaybackMode).toHaveBeenCalledWith(ownerRoom.id, 'mixer'))
+    await waitFor(() => expect(screen.getByLabelText('Modo da fila')).toHaveValue('mixer'))
+
+    expect(await screen.findByText('Gênero: Sertanejo')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /gênero/i })).not.toBeInTheDocument()
+    expect(remainingTracks.map((track) => track.requestId)).toEqual(['request-a', 'request-b', 'request-c'])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Iniciar reprodução' }))
+    await waitFor(() => expect(playerFactory).toHaveBeenCalledOnce())
+    expect(queueStore.retirePlayed).not.toHaveBeenCalled()
+    expect(remainingTracks.map((track) => track.requestId)).toEqual(['request-a', 'request-b', 'request-c'])
+
+    act(() => playerCallbacks?.onStateChange('playing'))
+    await waitFor(() => expect(queueStore.retirePlayed).toHaveBeenCalledWith(ownerRoom.id, 'request-a'))
+    expect(remainingTracks.map((track) => track.requestId)).toEqual(['request-b', 'request-c'])
+    expect(queueStore.reorder).not.toHaveBeenCalled()
+
+    act(() => playerCallbacks?.onStateChange('ended'))
+    await waitFor(() => expect(player.loadVideoById).toHaveBeenCalledWith('abcdefghijm'))
+    expect(remainingTracks.map((track) => track.requestId)).toEqual(['request-b', 'request-c'])
   })
 
   it('opens the queue/player tab and loads only the current room queue', async () => {
@@ -214,6 +290,7 @@ describe('DjRoomManagementPage', () => {
     const stores = fakeStores()
     const roomManagementStore: DjRoomManagementStore = {
       getRoom: vi.fn().mockRejectedValue({ code: '42501' }),
+      setPlaybackMode: vi.fn().mockResolvedValue(undefined),
       listModerators: vi.fn().mockResolvedValue([]),
       inviteModerator: vi.fn().mockResolvedValue(true),
       revokeModerator: vi.fn().mockResolvedValue(true),

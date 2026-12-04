@@ -564,6 +564,20 @@ Princípios que devem orientar as próximas etapas:
   iniciada, não há mini-player; ao retornar à fila, o mesmo player volta à apresentação completa sem
   recarregar o vídeo. `DjMusicQueueSection` registra a fila no host persistente e conserva a listagem
   e as ações administrativas apenas na aba correspondente.
+- O modo de reprodução é configuração privada por sala (`fifo` por padrão). A RPC
+  `dj_set_room_playback_mode` autoriza somente o owner; moderators não podem alterar a configuração.
+  A troca só afeta a próxima escolha após `ENDED`, sem interromper a faixa corrente. Mixer compara
+  somente metadados locais: vídeos YouTube recebem classificação automática por correspondência
+  exata do canal/artista em uma lista conservadora; entradas manuais e artistas desconhecidos ficam
+  sem classificação. Não há inferência por tags ou palavras genéricas no título. A família Sertanejo
+  agrupa Sertanejo, Sertanejo universitário e Sertanejo raiz;
+  a primeira faixa elegível dessa família vence por ordem de chegada. Sem gênero compatível, usa o
+  primeiro pedido elegível da fila. Ao receber `PLAYING`, uma RPC remove atomicamente apenas o item
+  efetivamente iniciado e grava histórico para pedidos de convidados; posições relativas dos demais
+  itens não mudam. A classificação usa os metadados já carregados e não consulta YouTube nem adiciona
+  faixas externas. O gênero é derivado em runtime e não é salvo na tabela da fila.
+  Não há
+  crossfade: o player atual troca sequencialmente no mesmo iframe oficial.
 - A integração é coberta por testes com player substituto; reprodução real, permissões de embedding,
   autoplay e disponibilidade de vídeos precisam ser validados em navegador com acesso ao YouTube.
 

@@ -10,11 +10,13 @@ export interface QueueTrack {
   videoId: string | null
   submittedUrl: string | null
   guestName: string
+  genre?: string | null
 }
 
 export interface DjMusicQueueStore {
   listByRoom(roomId: string): Promise<QueueTrack[]>
   addYoutubeTrack(roomId: string, videoId: string): Promise<string>
+  retirePlayed?(roomId: string, requestId: string): Promise<void>
   listPlayedRequestIds?(roomId: string): Promise<string[]>
   markRequestPlayed?(roomId: string, requestId: string): Promise<void>
   reorder(roomId: string, requestIds: string[]): Promise<void>
@@ -33,7 +35,8 @@ export function createDjMusicQueueStore(client: SupabaseClient<Database> = getSu
         const source = item.source ?? 'request'
         if (source !== 'request' && source !== 'dj') throw new Error('A fila retornou uma origem de música inválida.')
         return { requestId: item.request_id, source, title: item.title, artist: item.artist,
-          videoId: item.video_id, submittedUrl: item.submitted_url, guestName: item.guest_name }
+          videoId: item.video_id, submittedUrl: item.submitted_url, guestName: item.guest_name,
+          genre: item.genre ?? null }
       })
     },
     async addYoutubeTrack(roomId, videoId) {
@@ -46,6 +49,14 @@ export function createDjMusicQueueStore(client: SupabaseClient<Database> = getSu
         throw new Error('A fila não confirmou a inclusão desta música.')
       }
       return data
+    },
+    async retirePlayed(roomId, requestId) {
+      const { data, error } = await client.rpc('dj_retire_room_music_item', {
+        p_room_id: roomId,
+        p_request_id: requestId,
+      })
+      if (error) throw error
+      if (!data) throw new Error('Esta faixa não está mais na fila da sala.')
     },
     async listPlayedRequestIds(roomId) {
       const { data, error } = await client.rpc('dj_list_room_played_requests', { p_room_id: roomId })

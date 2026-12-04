@@ -9,17 +9,25 @@ import { DjQueuePlayer } from './DjQueuePlayer'
 import { DjMusicQueueSection } from './DjMusicQueueSection'
 
 const queue = [
-  { requestId: 'request-a', source: 'request' as const, title: 'Primeira', artist: 'Artista A', videoId: 'abcdefghijk', submittedUrl: null, guestName: 'Convidado A' },
+  { requestId: 'request-a', source: 'request' as const, title: 'Primeira', artist: 'Artista A', videoId: 'abcdefghijk', submittedUrl: null, guestName: 'Convidado A', genre: 'sertanejo' },
   { requestId: 'request-b', source: 'request' as const, title: 'Segunda', artist: 'Artista B', videoId: 'abcdefghijl', submittedUrl: null, guestName: 'Convidado B' },
-  { requestId: 'request-c', source: 'request' as const, title: 'Terceira', artist: 'Artista C', videoId: 'abcdefghijm', submittedUrl: null, guestName: 'Convidado C' },
+  { requestId: 'request-c', source: 'request' as const, title: 'Terceira', artist: 'Artista C', videoId: 'abcdefghijm', submittedUrl: null, guestName: 'Convidado C', genre: 'sertanejo universitário' },
 ]
 
 function createPlayerHarness() {
   let callbacks: YouTubePlayerCallbacks | undefined
+  const loadedVideoIds = new Set<string>()
+  const startedVideoIds = new Set<string>()
+  function emitPlayingFor(videoId: string): boolean {
+    if (!callbacks || !loadedVideoIds.has(videoId) || startedVideoIds.has(videoId)) return false
+    startedVideoIds.add(videoId)
+    callbacks.onStateChange('playing')
+    return true
+  }
   const player = {
     playVideo: vi.fn(() => callbacks?.onStateChange('playing')),
     pauseVideo: vi.fn(() => callbacks?.onStateChange('paused')),
-    loadVideoById: vi.fn(),
+    loadVideoById: vi.fn((videoId: string) => { loadedVideoIds.add(videoId) }),
     getCurrentTime: vi.fn(() => 0),
     getDuration: vi.fn(() => 180),
     getVolume: vi.fn(() => 100),
@@ -27,12 +35,19 @@ function createPlayerHarness() {
     seekTo: vi.fn(),
     destroy: vi.fn(),
   }
-  const playerFactory: YouTubePlayerFactory = vi.fn(async (_element, _videoId, handlers) => {
+  const playerFactory: YouTubePlayerFactory = vi.fn(async (_element, videoId, handlers) => {
     callbacks = handlers
-    handlers.onStateChange('playing')
+    loadedVideoIds.add(videoId)
+    window.setTimeout(() => { emitPlayingFor(videoId) }, 0)
     return player
   })
-  return { player, playerFactory, callbacks: () => callbacks }
+  return {
+    player,
+    playerFactory,
+    callbacks: () => callbacks,
+    emitPlayingFor,
+    startedVideoIds: () => [...startedVideoIds],
+  }
 }
 
 async function clickEnabledButton(name: string) {
@@ -225,7 +240,8 @@ describe('DjMusicQueueSection', () => {
   })
 
   it('starts only after the DJ action, pauses, resumes and advances when a track ends', async () => {
-    const store: DjMusicQueueStore = { listByRoom: vi.fn().mockResolvedValue(queue), addYoutubeTrack: vi.fn(), reorder: vi.fn(), remove: vi.fn() }
+    const remove = vi.fn()
+    const store: DjMusicQueueStore = { listByRoom: vi.fn().mockResolvedValue(queue), addYoutubeTrack: vi.fn(), reorder: vi.fn(), remove }
     const harness = createPlayerHarness()
     render(<DjMusicQueueSection roomId="room-play" store={store} playerFactory={harness.playerFactory} />)
 
@@ -240,11 +256,23 @@ describe('DjMusicQueueSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continuar fila' }))
     expect(harness.player.playVideo).toHaveBeenCalledOnce()
 
+    harness.player.loadVideoById.mockClear()
+    remove.mockClear()
     act(() => harness.callbacks()?.onStateChange('ended'))
     await waitFor(() => expect(harness.player.loadVideoById).toHaveBeenCalledWith('abcdefghijl'))
+    expect(harness.player.loadVideoById).toHaveBeenCalledOnce()
+    expect(remove).not.toHaveBeenCalled()
+
     act(() => harness.callbacks()?.onStateChange('ended'))
     expect(harness.player.loadVideoById).toHaveBeenCalledOnce()
-    act(() => harness.callbacks()?.onStateChange('playing'))
+    act(() => {
+      expect(harness.emitPlayingFor('abcdefghijl')).toBe(true)
+      expect(harness.emitPlayingFor('abcdefghijl')).toBe(false)
+    })
+    await waitFor(() => expect(harness.startedVideoIds()).toEqual(['abcdefghijk', 'abcdefghijl']))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('room-play', 'request-b'))
+    expect(remove).toHaveBeenCalledOnce()
+    expect(remove).not.toHaveBeenCalledWith('room-play', 'request-c')
     expect(screen.queryByText('Tocando: Segunda — Artista B')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Tocando agora' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Player do YouTube' })).toBeInTheDocument()
@@ -252,8 +280,43 @@ describe('DjMusicQueueSection', () => {
     expect(screen.getByRole('button', { name: 'Próxima música' })).toBeEnabled()
     act(() => harness.callbacks()?.onStateChange('ended'))
     await waitFor(() => expect(harness.player.loadVideoById).toHaveBeenCalledWith('abcdefghijm'))
+    expect(harness.player.loadVideoById).toHaveBeenCalledTimes(2)
+    act(() => { expect(harness.emitPlayingFor('abcdefghijm')).toBe(true) })
+    await waitFor(() => expect(harness.startedVideoIds()).toEqual(['abcdefghijk', 'abcdefghijl', 'abcdefghijm']))
     expect(screen.queryAllByRole('listitem')).toHaveLength(0)
     expect(screen.getByText('Terceira')).toBeInTheDocument()
+  })
+
+  it('keeps Mixer affinity after retiring the current track and retires the selected item only on PLAYING', async () => {
+    const retirePlayed = vi.fn().mockResolvedValue(undefined)
+    const store: DjMusicQueueStore = {
+      listByRoom: vi.fn().mockResolvedValue(queue),
+      addYoutubeTrack: vi.fn(),
+      retirePlayed,
+      reorder: vi.fn(),
+      remove: vi.fn(),
+    }
+    const harness = createPlayerHarness()
+    render(<DjMusicQueueSection roomId="room-mixer-ended" store={store} playerFactory={harness.playerFactory} playbackMode="mixer" />)
+
+    await clickEnabledButton('Iniciar reprodução')
+    await waitFor(() => expect(retirePlayed).toHaveBeenCalledWith('room-mixer-ended', 'request-a'))
+    retirePlayed.mockClear()
+
+    await waitFor(() => expect(screen.getByText('Terceira').closest('li')).toHaveAttribute('aria-current', 'true'))
+    act(() => harness.callbacks()?.onStateChange('ended'))
+    await waitFor(() => expect(harness.player.loadVideoById).toHaveBeenCalledWith('abcdefghijm'))
+    expect(harness.player.loadVideoById).toHaveBeenCalledOnce()
+    expect(retirePlayed).not.toHaveBeenCalled()
+
+    act(() => harness.callbacks()?.onStateChange('ended'))
+    expect(harness.player.loadVideoById).toHaveBeenCalledOnce()
+    act(() => { expect(harness.emitPlayingFor('abcdefghijm')).toBe(true) })
+    await waitFor(() => expect(retirePlayed).toHaveBeenCalledWith('room-mixer-ended', 'request-c'))
+    expect(retirePlayed).toHaveBeenCalledOnce()
+    expect(retirePlayed).not.toHaveBeenCalledWith('room-mixer-ended', 'request-b')
+    expect(store.reorder).not.toHaveBeenCalled()
+    expect(screen.getByText('Segunda').closest('li')).toHaveAttribute('aria-current', 'true')
   })
 
   it('starts the next queue item on explicit skip and does not replay completed items after remount', async () => {
@@ -262,6 +325,7 @@ describe('DjMusicQueueSection', () => {
     const view = render(<DjMusicQueueSection roomId="room-resume" store={store} playerFactory={firstHarness.playerFactory} />)
     await clickEnabledButton('Iniciar reprodução')
     await waitFor(() => expect(firstHarness.playerFactory).toHaveBeenCalledOnce())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Pausar' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Próxima música' }))
     await waitFor(() => expect(firstHarness.player.loadVideoById).toHaveBeenCalledWith('abcdefghijl'))
     act(() => firstHarness.callbacks()?.onStateChange('playing'))
@@ -271,6 +335,70 @@ describe('DjMusicQueueSection', () => {
     render(<DjMusicQueueSection roomId="room-resume" store={store} playerFactory={secondHarness.playerFactory} />)
     await clickEnabledButton('Iniciar reprodução')
     await waitFor(() => expect(secondHarness.playerFactory).toHaveBeenCalledWith(expect.any(HTMLElement), 'abcdefghijm', expect.any(Object)))
+  })
+
+  it('automatically classifies known YouTube artists and leaves unknowns without a manual genre control', async () => {
+    const store: DjMusicQueueStore = {
+      listByRoom: vi.fn().mockResolvedValue([
+        { ...queue[0]!, artist: 'Gusttavo Lima', videoId: 'abcdefghijk', genre: null },
+        { ...queue[1]!, artist: 'Canal de músicas variadas', videoId: 'abcdefghijl', genre: null },
+        { ...queue[2]!, artist: 'Taylor Swift', videoId: null, genre: null },
+      ]),
+      addYoutubeTrack: vi.fn(),
+      reorder: vi.fn(),
+      remove: vi.fn(),
+    }
+    render(<DjMusicQueueSection roomId="room-genre" store={store} />)
+
+    expect(await screen.findByText('Gênero: Sertanejo')).toBeInTheDocument()
+    expect(screen.getAllByText('Gênero: Sem classificação')).toHaveLength(2)
+    expect(screen.queryByRole('combobox', { name: /gênero/i })).not.toBeInTheDocument()
+  })
+
+  it('selects an affine genre only after the current track ends and leaves queue order intact', async () => {
+    const harness = createPlayerHarness()
+    const view = render(<DjQueuePlayer roomId="room-mixer-next-only" tracks={queue} playbackMode="mixer" playerFactory={harness.playerFactory} />)
+    await clickEnabledButton('Iniciar reprodução')
+    await waitFor(() => expect(harness.playerFactory).toHaveBeenCalledOnce())
+
+    view.rerender(<DjQueuePlayer roomId="room-mixer-next-only" tracks={queue} playbackMode="mixer" playerFactory={harness.playerFactory} />)
+    expect(harness.player.loadVideoById).not.toHaveBeenCalled()
+    expect(queue.map((track) => track.requestId)).toEqual(['request-a', 'request-b', 'request-c'])
+
+    act(() => harness.callbacks()?.onStateChange('ended'))
+    await waitFor(() => expect(harness.player.loadVideoById).toHaveBeenCalledWith('abcdefghijm'))
+    expect(queue).toHaveLength(3)
+  })
+
+  it('uses the first pending request normally when no genre metadata is available', async () => {
+    const harness = createPlayerHarness()
+    const fixture = queue.map((track) => ({ ...track, genre: null }))
+    const view = render(<DjQueuePlayer roomId="room-mixer-unavailable" tracks={fixture} playerFactory={harness.playerFactory} />)
+    await clickEnabledButton('Iniciar reprodução')
+    await waitFor(() => expect(harness.playerFactory).toHaveBeenCalledOnce())
+    view.rerender(<DjQueuePlayer roomId="room-mixer-unavailable" tracks={fixture} playbackMode="mixer" playerFactory={harness.playerFactory} />)
+    act(() => harness.callbacks()?.onStateChange('ended'))
+
+    await waitFor(() => expect(harness.player.loadVideoById).toHaveBeenCalledWith('abcdefghijl'))
+    expect(fixture.map((track) => track.requestId)).toEqual(['request-a', 'request-b', 'request-c'])
+  })
+
+  it('retires only the request that actually starts and preserves the remaining arrival order', async () => {
+    const remove = vi.fn().mockResolvedValue(undefined)
+    const store: DjMusicQueueStore = {
+      listByRoom: vi.fn().mockResolvedValue(queue),
+      addYoutubeTrack: vi.fn(),
+      remove,
+      reorder: vi.fn(),
+    }
+    const harness = createPlayerHarness()
+    render(<DjMusicQueueSection roomId="room-retire-played" store={store} playerFactory={harness.playerFactory} />)
+
+    await clickEnabledButton('Iniciar reprodução')
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('room-retire-played', 'request-a'))
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove).not.toHaveBeenCalledWith('room-retire-played', 'request-b')
+    expect(remove).not.toHaveBeenCalledWith('room-retire-played', 'request-c')
   })
 
   it('reports unavailable videos and lets the DJ skip; retries when autoplay is blocked', async () => {

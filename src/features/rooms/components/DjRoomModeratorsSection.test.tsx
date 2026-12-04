@@ -6,6 +6,7 @@ import { DjRoomModeratorsSection } from './DjRoomModeratorsSection'
 function makeStore(overrides: Partial<DjRoomManagementStore> = {}): DjRoomManagementStore {
   return {
     getRoom: vi.fn().mockResolvedValue(null),
+    setPlaybackMode: vi.fn().mockResolvedValue(undefined),
     listModerators: vi.fn().mockResolvedValue([]),
     inviteModerator: vi.fn().mockResolvedValue(true),
     revokeModerator: vi.fn().mockResolvedValue(true),

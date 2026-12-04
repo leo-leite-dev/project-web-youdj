@@ -14,6 +14,7 @@ import { ROOM_STATUS_STYLES } from '../../features/rooms/lib/roomStatus'
 import { DjRoomModeratorsSection } from '../../features/rooms/components/DjRoomModeratorsSection'
 import { createDjRoomManagementStore, type DjRoomManagementStore, type ManagedRoom } from '../../features/rooms/services/djRoomManagementStore'
 import type { RoomStore } from '../../features/rooms/services/roomStore'
+import type { RoomPlaybackMode } from '../../features/rooms/roomTypes'
 import './DjRoomManagementPage.css'
 
 interface DjRoomManagementPageProps {
@@ -47,6 +48,8 @@ export function DjRoomManagementPage({ roomManagementStore, requestStore, presen
   const [codeCopied, setCodeCopied] = useState(false)
   const [requestTab, setRequestTab] = useState<'pending' | 'approved' | 'rejected' | 'guests'>('pending')
   const [requestCounts, setRequestCounts] = useState({ pending: 0, approved: 0, rejected: 0 })
+  const [savingPlaybackMode, setSavingPlaybackMode] = useState(false)
+  const [playbackModeError, setPlaybackModeError] = useState<string | null>(null)
   const updateRequestCounts = useCallback((counts: typeof requestCounts) => setRequestCounts((current) =>
     current.pending === counts.pending && current.approved === counts.approved && current.rejected === counts.rejected ? current : counts,
   ), [])
@@ -97,6 +100,21 @@ export function DjRoomManagementPage({ roomManagementStore, requestStore, presen
   const { room } = page
   const statusStyle = ROOM_STATUS_STYLES[room.status]
   const isOwner = room.accessRole === 'owner'
+  async function changePlaybackMode(mode: RoomPlaybackMode) {
+    if (!isOwner || savingPlaybackMode || mode === room.playbackMode || !storeState.store) return
+    setSavingPlaybackMode(true)
+    setPlaybackModeError(null)
+    try {
+      await storeState.store.setPlaybackMode(room.id, mode)
+      setPage((current) => current.kind === 'ready' && current.room.id === room.id
+        ? { kind: 'ready', room: { ...current.room, playbackMode: mode } }
+        : current)
+    } catch (cause) {
+      setPlaybackModeError(getRoomErrorMessage(cause, 'Não foi possível alterar o modo de reprodução.'))
+    } finally {
+      setSavingPlaybackMode(false)
+    }
+  }
   async function copyRoomCode() {
     try {
       await navigator.clipboard.writeText(room.code)
@@ -133,18 +151,33 @@ export function DjRoomManagementPage({ roomManagementStore, requestStore, presen
         <button type="button" aria-selected={activeTab === 'team'} role="tab" onClick={() => setActiveTab('team')} className={activeTab === 'team' ? 'active' : ''}>♧ &nbsp; Equipe</button>
       </nav>
     </div>
-    <div className="room-management-panel">
+      <div className="room-management-panel">
       {activeTab === 'requests' && <>
         <nav className="room-request-tabs" aria-label="Categorias de pedidos">
           <button type="button" aria-pressed={requestTab === 'pending'} onClick={() => setRequestTab('pending')}><Clock3 className="request-tab-icon request-tab-icon--pending" aria-hidden="true" /><span>Pendentes ({requestCounts.pending})</span></button>
           <button type="button" aria-pressed={requestTab === 'approved'} onClick={() => setRequestTab('approved')}><CircleCheck className="request-tab-icon request-tab-icon--approved" aria-hidden="true" /><span>Aprovados ({requestCounts.approved})</span></button>
           <button type="button" aria-pressed={requestTab === 'rejected'} onClick={() => setRequestTab('rejected')}><CircleX className="request-tab-icon request-tab-icon--rejected" aria-hidden="true" /><span>Rejeitados ({requestCounts.rejected})</span></button>
           <button type="button" aria-pressed={requestTab === 'guests'} onClick={() => setRequestTab('guests')}><UsersRound className="request-tab-icon request-tab-icon--guests" aria-hidden="true" /><span>Convidados</span></button>
-        </nav>
+      </nav>
         {requestTab === 'guests' && <DjRoomPresenceSection roomId={room.id} store={presenceStore} canManageVip={isOwner} />}
       </>}
+      {activeTab === 'queue' && <section aria-label="Modo de reprodução" className="mb-4 rounded-xl border border-cyan-300/20 bg-night-950/70 p-4">
+        <label htmlFor="room-playback-mode" className="block text-sm font-semibold text-white">Modo da fila</label>
+        <p className="mt-1 text-xs text-zinc-400">A mudança vale na próxima faixa. Mixer prioriza artistas reconhecidos pela classificação automática; sem gênero compatível, segue o primeiro pedido da fila.</p>
+        {isOwner
+          ? <select id="room-playback-mode" value={room.playbackMode} disabled={savingPlaybackMode} onChange={(event) => {
+              const selectedMode = event.currentTarget.value
+              if (selectedMode === 'fifo' || selectedMode === 'mixer') void changePlaybackMode(selectedMode)
+            }} className="mt-3 min-h-11 w-full max-w-sm rounded-lg border border-cyan-300/30 bg-night-950 px-3 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+              <option value="fifo">Fila — FIFO</option>
+              <option value="mixer">Mixer — sugestão</option>
+            </select>
+          : <p className="mt-2 text-sm text-zinc-200">{room.playbackMode === 'fifo' ? 'Fila — FIFO' : 'Mixer — sugestão'} (somente o proprietário pode alterar)</p>}
+        {savingPlaybackMode && <p role="status" className="mt-2 text-xs text-zinc-400">Salvando modo…</p>}
+        {playbackModeError && <p role="alert" className="mt-2 text-xs text-red-300">{playbackModeError}</p>}
+      </section>}
       <div hidden={activeTab !== 'requests' || requestTab === 'guests'}><DjRequestsSection roomId={room.id} store={requestStore} queueStore={queueStore} filter={requestTab === 'guests' ? 'pending' : requestTab} active={activeTab === 'requests' && requestTab !== 'guests'} onCountsChange={updateRequestCounts} /></div>
-      <DjMusicQueueSection key={room.id} roomId={room.id} roomCode={room.code} store={queueStore} playerFactory={queuePlayerFactory} active={activeTab === 'queue'} />
+      <DjMusicQueueSection key={room.id} roomId={room.id} roomCode={room.code} store={queueStore} playerFactory={queuePlayerFactory} playbackMode={room.playbackMode} active={activeTab === 'queue'} />
       {activeTab === 'team' && <section className="room-team-content">
         {isOwner && storeState.store ? <DjRoomModeratorsSection roomId={room.id} store={storeState.store} /> : <p className="text-sm text-zinc-400">Somente o proprietário pode gerenciar a equipe desta sala.</p>}
       </section>}
