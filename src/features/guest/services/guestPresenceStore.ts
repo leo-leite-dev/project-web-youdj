@@ -1,7 +1,7 @@
 import type { GuestIdentity } from './guestIdentity'
 
 export interface GuestPresenceStore {
-  heartbeat: (roomCode: string, identity: GuestIdentity, credential: string) => Promise<void>
+  heartbeat: (roomCode: string, identity: GuestIdentity, credential: string) => Promise<boolean | void>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -9,7 +9,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 class PagesGuestPresenceStore implements GuestPresenceStore {
-  async heartbeat(roomCode: string, identity: GuestIdentity, credential: string): Promise<void> {
+  async heartbeat(roomCode: string, identity: GuestIdentity, credential: string): Promise<boolean> {
     let response: Response
     try {
       response = await fetch('/api/guest-presence', {
@@ -28,6 +28,7 @@ class PagesGuestPresenceStore implements GuestPresenceStore {
         : 'Não foi possível entrar na sala. Tente novamente.'
       throw new Error(message)
     }
+    return payload.multiRequestAllowed === true
   }
 }
 

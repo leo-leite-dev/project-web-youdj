@@ -17,6 +17,7 @@ interface GuestIdentityGateProps {
     presenceError: string | null,
     retryPresence: () => void,
     identityPersisted: boolean,
+    multiRequestAllowed: boolean,
   ) => ReactNode
   room: PublicRoom
   store?: GuestPresenceStore
@@ -32,6 +33,7 @@ export function GuestIdentityGate({ children, room, store: storeOverride }: Gues
   const [identityPersisted, setIdentityPersisted] = useState(true)
   const [presenceOnline, setPresenceOnline] = useState(false)
   const [presenceError, setPresenceError] = useState<string | null>(null)
+  const [multiRequestAllowed, setMultiRequestAllowed] = useState(false)
   const [retrySequence, setRetrySequence] = useState(0)
 
   useEffect(() => {
@@ -45,14 +47,16 @@ export function GuestIdentityGate({ children, room, store: storeOverride }: Gues
       try {
         const credential = getOrCreateRoomGuestCredential(room.code)
         if (!credential) throw new Error('Não foi possível proteger a identidade deste navegador. Verifique o armazenamento local e tente novamente.')
-        await store.heartbeat(room.code, identity, credential)
+        const canSelectMultiple = await store.heartbeat(room.code, identity, credential)
         if (mounted) {
           setPresenceOnline(true)
           setPresenceError(null)
+          setMultiRequestAllowed(canSelectMultiple === true)
         }
       } catch (error) {
         if (mounted) {
           setPresenceOnline(false)
+          setMultiRequestAllowed(false)
           setPresenceError(error instanceof Error ? error.message : 'Não foi possível atualizar sua presença.')
         }
       } finally {
@@ -92,6 +96,7 @@ export function GuestIdentityGate({ children, room, store: storeOverride }: Gues
     presenceError,
     () => setRetrySequence((sequence) => sequence + 1),
     identityPersisted,
+    multiRequestAllowed,
   )
 }
 

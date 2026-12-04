@@ -73,7 +73,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const registered: unknown = await response.json().catch(() => null)
     if (registered !== true) return json({ error: 'Esta sala não está disponível para entrada.' }, 409)
-    return json({ online: true })
+    let multiRequestAllowed = false
+    try {
+      const eligibility = await fetch(`${env.SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/rpc/guest_can_select_multiple`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ p_code: roomCode, p_guest_id: guestId, p_guest_credential: body.credential }),
+      })
+      if (eligibility.ok) multiRequestAllowed = await eligibility.json().catch(() => false) === true
+    } catch {
+      // Presence remains usable when the optional VIP multi-select RPC is absent.
+    }
+    return json({ online: true, multiRequestAllowed })
   } catch {
     console.error('[guest-presence] backend_network_failure')
     return json({ error: 'A entrada na sala está temporariamente indisponível.' }, 503)

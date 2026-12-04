@@ -214,6 +214,15 @@ proprietário.
   inserir atomicamente no fim da fila. O limite vigente de 5 pedidos por IP/10 minutos também se
   aplica aos VIPs. Migration `20261115000000_room_guest_vip.sql` consta como aplicada no histórico
   remoto segundo o responsável; os testes pgTAP estão versionados no repositório.
+- A seleção múltipla atual é exclusiva de VIP ativo: a credencial de presença e concessão deve
+  corresponder no banco; apelido, `guest_id` e estado indicado pelo cliente não autorizam o recurso.
+  `guest_can_select_multiple` é uma RPC server-only definida pela migration local
+  `20261119000000_guest_vip_multi_request_gate.sql`. O carrinho aceita até cinco IDs distintos e o
+  endpoint os envia sequencialmente pelo contrato de pedido individual existente, obtendo um recibo
+  por música. Cada item continua sujeito à validação e ao limite por IP de cinco pedidos em dez
+  minutos; envios parciais são possíveis se parte da cota já foi usada. A função e suas permissões foram
+  verificadas no banco de produção. O fluxo público ainda não implementa conta/role de
+  convidado cadastrado; portanto esse grupo permanece no pedido individual, sem autenticação fictícia.
 
 ### Etapa 4A — pesquisa e pedidos
 

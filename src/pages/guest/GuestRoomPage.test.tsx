@@ -195,6 +195,48 @@ describe('GuestRoomPage', () => {
     fetchSpy.mockRestore()
   })
 
+  it('keeps VIP-selected songs across searches and submits separate requests after confirmation', async () => {
+    const store = new FakePublicRoomStore({ rooms: [makePublicRoom({ code: 'A1B2C3D4E5' })] })
+    const songs = [
+      { videoId: 'abcdefghijk', title: 'Primeira música', channel: 'Canal A', thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg' },
+      { videoId: 'abcdefghijl', title: 'Segunda música', channel: 'Canal B', thumbnail: 'https://i.ytimg.com/vi/abcdefghijl/mqdefault.jpg' },
+    ]
+    const privateCodes = ['a'.repeat(64), 'b'.repeat(64)]
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const path = String(input)
+      if (path === '/api/youtube-search-usage') return searchUsageResponse(0)
+      if (path === '/api/youtube-search') {
+        const searchBody = JSON.parse(String(init?.body)) as { query: string }
+        return Response.json({ available: true, videos: [searchBody.query.includes('segunda') ? songs[1] : songs[0]] })
+      }
+      if (path === '/api/guest-request-batch') return Response.json({ items: songs.map((song, index) => ({ videoId: song.videoId, received: true, privateCode: privateCodes[index], autoApproved: true })) })
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const presenceStore: GuestPresenceStore = { heartbeat: vi.fn().mockResolvedValue(true) }
+    renderRoom('/sala/a1b2c3d4e5', store, { presenceStore })
+    await screen.findByRole('heading', { name: /peça uma música/i })
+    await screen.findByText(/Você entrou como/)
+    fireEvent.click(screen.getByRole('checkbox'))
+    const searchInput = screen.getByLabelText('Pesquisar no YouTube')
+    fireEvent.change(searchInput, { target: { value: 'primeira música' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar músicas' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Selecionar Primeira música' }))
+    expect(screen.getByText('Carrinho')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar para a busca' }))
+    fireEvent.change(screen.getByLabelText('Pesquisar no YouTube'), { target: { value: 'segunda música' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar músicas' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Selecionar Segunda música' }))
+    expect(screen.getByText('2/5')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar e enviar' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Confirmar envio de 2 músicas?')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar envio' }))
+    expect(await screen.findByRole('heading', { name: 'Pedido enviado ao DJ' })).toBeInTheDocument()
+    expect(screen.getAllByText(/^[ab]{64}$/)).toHaveLength(2)
+    expect(JSON.parse(localStorage.getItem('youdj.guest.request-receipts.v1.A1B2C3D4E5') ?? '[]')).toHaveLength(2)
+    const batchCall = fetchSpy.mock.calls.find(([url]) => url === '/api/guest-request-batch')
+    expect(JSON.parse(String(batchCall?.[1]?.body))).toMatchObject({ videoIds: ['abcdefghijk', 'abcdefghijl'], acceptedLegal: true })
+  })
+
   it('does not search while typing; the lupa searches once and selection/request do not repeat it', async () => {
     const store = new FakePublicRoomStore({ rooms: [makePublicRoom({ code: 'A1B2C3D4E5' })] })
     const video = { videoId: 'abcdefghijk', title: 'Música exemplo', channel: 'Canal exemplo', thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg' }

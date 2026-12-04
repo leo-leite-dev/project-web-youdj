@@ -128,6 +128,14 @@ Itens verificados no código atual:
   pedidos são aprovados e enfileirados atomicamente no fim, sem interromper a faixa atual. A
   migration `20261115000000_room_guest_vip.sql` consta no histórico remoto confirmado pelo responsável;
   os testes pgTAP correspondentes permanecem versionados no repositório.
+- Convidados VIP ativos podem selecionar até cinco resultados do YouTube em um carrinho, remover
+  itens e confirmar envios como pedidos individuais. A seleção sobrevive a novas buscas; cada item
+  usa o endpoint e a validação/limite de pedido existentes, e o backend revalida a credencial VIP
+  antes do lote e dos itens. O limite segue sendo 5 pedidos por IP em 10 minutos, compartilhado
+  com envios individuais; lotes podem ter sucesso parcial se a quota restante for menor. Visitantes
+  continuam com envio individual. Contas/roles de convidados cadastrados não existem nesta versão.
+  A migration local `20261119000000_guest_vip_multi_request_gate.sql` deve ser aplicada no ambiente
+  antes de disponibilizar a seleção VIP. Em produção, a função e suas permissões foram verificadas.
 - Painel do DJ com pedidos pendentes, aprovação/rejeição e lista separada
   de aprovados e rejeitados por sala, com o apelido associado a cada pedido.
 - Aba “Fila e Player” no gerenciamento de cada sala: pedidos aprovados entram uma única vez no fim

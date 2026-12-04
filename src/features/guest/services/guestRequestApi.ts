@@ -15,6 +15,37 @@ export interface GuestRequestReceipt {
   autoApproved: boolean
 }
 
+export type GuestRequestBatchItem =
+  | { videoId: string; received: true; privateCode: string; autoApproved: boolean }
+  | { videoId: string; received: false; error: string }
+
+export async function submitGuestRequestBatch(
+  roomCode: string,
+  videoIds: string[],
+  acceptedLegal: boolean,
+  guestId: string,
+  guestCredential: string,
+): Promise<GuestRequestBatchItem[]> {
+  const payload: unknown = await post<unknown>('/api/guest-request-batch', {
+    roomCode, videoIds, acceptedLegal, guestId, guestCredential,
+  })
+  if (!isRecord(payload) || !Array.isArray(payload.items) || payload.items.length > 5) {
+    throw new Error('Não foi possível validar os resultados do envio múltiplo.')
+  }
+  return payload.items.map((item): GuestRequestBatchItem => {
+    if (!isRecord(item) || typeof item.videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.videoId)) {
+      throw new Error('Não foi possível validar os resultados do envio múltiplo.')
+    }
+    if (item.received === true && typeof item.privateCode === 'string' && /^[a-f0-9]{64}$/.test(item.privateCode)) {
+      return { videoId: item.videoId, received: true, privateCode: item.privateCode, autoApproved: item.autoApproved === true }
+    }
+    if (item.received === false && typeof item.error === 'string') {
+      return { videoId: item.videoId, received: false, error: item.error }
+    }
+    throw new Error('Não foi possível validar os resultados do envio múltiplo.')
+  })
+}
+
 export type GuestRequestStatus = 'pending' | 'approved' | 'rejected'
 
 export interface GuestRequestStatusItem {

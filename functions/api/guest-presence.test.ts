@@ -20,7 +20,7 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('guest presence endpoint', () => {
   it('validates and registers an unverified nickname through the private RPC', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(true))
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(true)).mockResolvedValueOnce(Response.json(true))
     const response = await onRequestPost({
       request: request({ roomCode: 'room000001', guestId, nickname: '  DJ   Ana  ', credential }),
       env,
@@ -28,7 +28,7 @@ describe('guest presence endpoint', () => {
     const payload = await response.json()
 
     expect(response.status).toBe(200)
-    expect(payload).toEqual({ online: true })
+    expect(payload).toEqual({ online: true, multiRequestAllowed: true })
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/rpc/register_guest_presence')
     expect(JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))).toEqual({
       p_code: 'ROOM000001',
@@ -66,6 +66,7 @@ describe('guest presence endpoint', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(Response.json({ code: 'PGRST202' }, { status: 404 }))
       .mockResolvedValueOnce(Response.json(true))
+      .mockResolvedValueOnce(Response.json(false))
 
     const response = await onRequestPost({
       request: request({ roomCode: 'ROOM000001', guestId, nickname: 'Ana', credential }),
@@ -73,8 +74,8 @@ describe('guest presence endpoint', () => {
     })
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ online: true })
-    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(await response.json()).toEqual({ online: true, multiRequestAllowed: false })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
     expect(JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))).toMatchObject({ p_guest_credential: credential })
     expect(JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body))).toEqual({
       p_code: 'ROOM000001',

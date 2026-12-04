@@ -1,5 +1,5 @@
 begin;
-select plan(24);
+select plan(29);
 
 insert into auth.users (
   instance_id, id, aud, role, email, email_confirmed_at,
@@ -41,6 +41,11 @@ select throws_ok($$select public.dj_set_room_guest_vip('62222222-2222-4222-8222-
 select throws_ok($$select public.dj_set_room_guest_vip('61111111-1111-4111-8111-111111111111', '64444444-4444-4444-8444-444444444444', true)$$, 'P0002', null, 'owner cannot grant VIP to an unknown or offline identity');
 reset role;
 
+select is(public.guest_can_select_multiple('VIPRM00001', '63333333-3333-4333-8333-333333333333', repeat('a',64)), true, 'current VIP capability enables multi-request selection');
+select is(public.guest_can_select_multiple('VIPRM00001', '63333333-3333-4333-8333-333333333333', repeat('c',64)), false, 'multi-request gate rejects a mismatched credential');
+select is(public.guest_can_select_multiple('VIPRM00002', '63333333-3333-4333-8333-333333333333', repeat('a',64)), false, 'multi-request gate does not cross room boundaries');
+select ok(has_function_privilege('service_role', 'public.guest_can_select_multiple(text,uuid,text)', 'EXECUTE') and not has_function_privilege('anon', 'public.guest_can_select_multiple(text,uuid,text)', 'EXECUTE') and not has_function_privilege('authenticated', 'public.guest_can_select_multiple(text,uuid,text)', 'EXECUTE'), 'multi-request eligibility check is callable only from the server');
+
 select is(public.submit_guest_request_with_identity('VIPRM00001', 'vip-ip-wrong', '{"kind":"manual","title":"Wrong credential","artist":"Artist","url":""}'::jsonb, repeat('b',64), '2026-11-07', '2026-11-07', '63333333-3333-4333-8333-333333333333', repeat('c',64))->>'auto_approved', 'false', 'guest UUID and nickname alone cannot use VIP privilege');
 select is((select status from public.guest_requests where title = 'Wrong credential'), 'pending', 'mismatched credential leaves request pending');
 select is(public.submit_guest_request_with_identity('VIPRM00001', 'vip-ip-right', '{"kind":"manual","title":"VIP song","artist":"Artist","url":""}'::jsonb, repeat('d',64), '2026-11-07', '2026-11-07', '63333333-3333-4333-8333-333333333333', repeat('a',64))->>'auto_approved', 'true', 'matching room credential auto-approves VIP request');
@@ -50,6 +55,7 @@ select set_config('request.jwt.claims', '{"sub":"51111111-1111-4111-8111-1111111
 set local role authenticated;
 select is(public.dj_set_room_guest_vip('61111111-1111-4111-8111-111111111111', '63333333-3333-4333-8333-333333333333', false), true, 'owner revokes the room-scoped VIP permission');
 reset role;
+select is(public.guest_can_select_multiple('VIPRM00001', '63333333-3333-4333-8333-333333333333', repeat('a',64)), false, 'revoked VIP credential cannot continue multi-request selection');
 select is(public.submit_guest_request_with_identity('VIPRM00001', 'vip-ip-revoked', '{"kind":"manual","title":"After revocation","artist":"Artist","url":""}'::jsonb, repeat('e',64), '2026-11-07', '2026-11-07', '63333333-3333-4333-8333-333333333333', repeat('a',64))->>'auto_approved', 'false', 'revoked VIP immediately returns to manual approval');
 
 select set_config('request.jwt.claims', '{"sub":"65555555-5555-4555-8555-555555555555","role":"authenticated","is_anonymous":false}', true);

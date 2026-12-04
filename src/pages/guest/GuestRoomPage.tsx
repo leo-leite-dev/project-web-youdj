@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { Check, ShoppingCart, X } from 'lucide-react'
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
@@ -13,7 +14,7 @@ import { GuestIdentityGate } from '../../features/guest/components/GuestIdentity
 import type { GuestIdentity } from '../../features/guest/services/guestIdentity'
 import { getOrCreateRoomGuestCredential } from '../../features/guest/services/guestIdentity'
 import type { GuestPresenceStore } from '../../features/guest/services/guestPresenceStore'
-import { getYoutubeSearchUsage, guestRequestStatusStore, searchGuestVideos, submitGuestRequest, type GuestRequestInput, type GuestRequestStatusItem, type YoutubeSearchUsage, type YoutubeVideo } from '../../features/guest/services/guestRequestApi'
+import { getYoutubeSearchUsage, guestRequestStatusStore, searchGuestVideos, submitGuestRequest, submitGuestRequestBatch, type GuestRequestInput, type GuestRequestStatusItem, type YoutubeSearchUsage, type YoutubeVideo } from '../../features/guest/services/guestRequestApi'
 import { readGuestRequestReceipts, saveGuestRequestReceipt } from '../../features/guest/services/guestRequestReceipts'
 import {
   createSupabasePublicRoomStore,
@@ -40,6 +41,7 @@ function GuestMusicRequests({
   presenceError,
   retryPresence,
   identityPersisted,
+  multiRequestAllowed,
   onSubmittingChange,
 }: {
   room: PublicRoom
@@ -48,11 +50,14 @@ function GuestMusicRequests({
   presenceError: string | null
   retryPresence: () => void
   identityPersisted: boolean
+  multiRequestAllowed: boolean
   onSubmittingChange: (submitting: boolean) => void
 }) {
   const [query, setQuery] = useState('')
   const [videos, setVideos] = useState<YoutubeVideo[]>([])
   const [selected, setSelected] = useState<YoutubeVideo | null>(null)
+  const [cart, setCart] = useState<YoutubeVideo[]>([])
+  const [confirmCart, setConfirmCart] = useState(false)
   const [title, setTitle] = useState('')
   const [artist, setArtist] = useState('')
   const [url, setUrl] = useState('')
@@ -61,6 +66,7 @@ function GuestMusicRequests({
   const [searching, setSearching] = useState(false)
   const [acceptedLegal, setAcceptedLegal] = useState(false)
   const [privateCode, setPrivateCode] = useState<string | null>(null)
+  const [batchPrivateCodes, setBatchPrivateCodes] = useState<string[]>([])
   const [receiptSaved, setReceiptSaved] = useState(true)
   const [receiptVisible, setReceiptVisible] = useState(false)
   const [showMyRequests, setShowMyRequests] = useState(false)
@@ -70,6 +76,7 @@ function GuestMusicRequests({
   const [youtubeUsage, setYoutubeUsage] = useState<YoutubeSearchUsage | null>(null)
   const [usageStatus, setUsageStatus] = useState<'loading' | 'available' | 'unavailable'>('loading')
   const searchSequence = useRef(0)
+  const batchSendingRef = useRef(false)
   const usageRefreshRef = useRef<() => Promise<void>>(async () => {})
 
   useEffect(() => {
@@ -141,7 +148,7 @@ function GuestMusicRequests({
 
   async function send(input: GuestRequestInput) {
     if (busy || !acceptedLegal || !presenceOnline) return
-    setBusy(true); setSearching(false); setMessage(''); setPrivateCode(null)
+    setBusy(true); setSearching(false); setMessage(''); setPrivateCode(null); setBatchPrivateCodes([])
     onSubmittingChange(true)
     try {
       const guestCredential = getOrCreateRoomGuestCredential(room.code)
@@ -159,7 +166,42 @@ function GuestMusicRequests({
     } finally { setBusy(false); onSubmittingChange(false) }
   }
 
-  const stage = receiptVisible && privateCode ? 'receipt' : selected ? 'selection' : videos.length ? 'results' : 'entry'
+  function toggleCart(video: YoutubeVideo) {
+    setCart((current) => current.some((item) => item.videoId === video.videoId)
+      ? current.filter((item) => item.videoId !== video.videoId)
+      : current.length < 5 ? [...current, video] : current)
+    setConfirmCart(false)
+  }
+
+  async function sendCart() {
+    if (batchSendingRef.current || busy || !multiRequestAllowed || !acceptedLegal || !presenceOnline || cart.length === 0) return
+    batchSendingRef.current = true
+    setBusy(true); setSearching(false); setMessage(''); setPrivateCode(null); setBatchPrivateCodes([])
+    onSubmittingChange(true)
+    try {
+      const guestCredential = getOrCreateRoomGuestCredential(room.code)
+      if (!guestCredential) throw new Error('Não foi possível validar a identidade privada deste navegador. Tente novamente.')
+      const results = await submitGuestRequestBatch(room.code, cart.map((video) => video.videoId), acceptedLegal, guestIdentity.guestId, guestCredential)
+      const successful = results.filter((item) => item.received)
+      const autoApprovedCount = successful.filter((item) => item.received && item.autoApproved).length
+      const successfulIds = new Set(successful.map((item) => item.videoId))
+      const receiptSaveResults = successful.map((item) => item.received && saveGuestRequestReceipt(room.code, item.privateCode))
+      setBatchPrivateCodes(successful.flatMap((item) => item.received ? [item.privateCode] : []))
+      setReceiptSaved(receiptSaveResults.every(Boolean))
+      setCart((current) => current.filter((video) => !successfulIds.has(video.videoId)))
+      setConfirmCart(false)
+      setReceiptVisible(successful.length > 0)
+      const failed = results.filter((item) => !item.received)
+      setMessage(successful.length > 0
+        ? `${successful.length} ${successful.length === 1 ? 'pedido enviado' : 'pedidos enviados'} individualmente.${autoApprovedCount ? ` ${autoApprovedCount} ${autoApprovedCount === 1 ? 'foi aprovado' : 'foram aprovados'} automaticamente e adicionado(s) à fila.` : ''}${failed.length ? ` ${failed.length} música(s) permaneceram no carrinho: ${failed[0]?.error ?? 'tente novamente.'}` : ' Guarde os comprovantes abaixo.'}`
+        : failed[0]?.error ?? 'Não foi possível enviar as músicas selecionadas.')
+    } catch (error) {
+      setConfirmCart(false)
+      setMessage(error instanceof Error ? error.message : 'Não foi possível enviar as músicas. Tente novamente.')
+    } finally { batchSendingRef.current = false; setBusy(false); onSubmittingChange(false) }
+  }
+
+  const stage = receiptVisible && (privateCode || batchPrivateCodes.length > 0) ? 'receipt' : selected ? 'selection' : videos.length ? 'results' : 'entry'
 
   async function refreshMyRequests(extraCode?: string) {
     setMyRequestsStatus('loading')
@@ -186,7 +228,7 @@ function GuestMusicRequests({
   })[status]
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5${cart.length > 0 && multiRequestAllowed ? ' pb-36 sm:pb-40' : ''}`}>
       {showMyRequests && <section aria-labelledby="my-requests-title" className="space-y-4 rounded-2xl border border-cyan-300/20 bg-[#090b18]/95 p-4 shadow-[0_0_30px_rgba(217,70,239,0.1)] sm:p-6">
         <button type="button" onClick={() => setShowMyRequests(false)} className="min-h-10 text-sm font-semibold text-cyan-200">← Voltar à sala</button>
         <div><h1 id="my-requests-title" className="text-2xl font-black text-white">Meus pedidos</h1><p className="mt-1 text-sm text-zinc-400">Acompanhe os pedidos desta sala. Seus comprovantes privados autorizam a consulta.</p></div>
@@ -241,8 +283,8 @@ function GuestMusicRequests({
         <span aria-hidden="true" className="mx-auto grid size-12 place-items-center rounded-full border border-emerald-300 text-2xl text-emerald-300">✓</span>
         <h1 className="text-xl font-black text-white">Pedido enviado ao DJ</h1>
         <p role="status" aria-live="polite" className="text-sm leading-6 text-emerald-200">{message}</p>
-        <div className="break-all rounded-xl border border-cyan-300/20 bg-night-950 p-3 text-left"><p className="text-xs text-zinc-400">{receiptSaved ? 'Comprovante privado — salvo neste navegador. Guarde-o para recuperar o pedido em outro dispositivo.' : 'Comprovante privado — não foi possível salvá-lo neste navegador. Copie e guarde o código para consultar depois.'}</p><code className="mt-2 block select-all font-mono text-xs text-cyan-200">{privateCode}</code><a className="mt-3 inline-flex min-h-11 items-center text-xs text-cyan-300 underline underline-offset-4" href={`mailto:leokerpassos.leite@gmail.com?subject=${encodeURIComponent('Solicitação de exclusão de pedido musical')}&body=${encodeURIComponent(`Código privado do pedido: ${privateCode}`)}`}>Solicitar exclusão por e-mail</a></div>
-        <p className="text-xs text-zinc-400">A confirmação indica somente o recebimento; o DJ decide se aprova ou reproduz.</p>
+        <div className="break-all rounded-xl border border-cyan-300/20 bg-night-950 p-3 text-left"><p className="text-xs text-zinc-400">{receiptSaved ? 'Comprovante(s) privado(s) — salvo(s) neste navegador. Guarde-os para recuperar os pedidos em outro dispositivo.' : 'Comprovante(s) privado(s) — não foi possível salvar todos neste navegador. Copie e guarde os códigos para consultar depois.'}</p>{(batchPrivateCodes.length ? batchPrivateCodes : privateCode ? [privateCode] : []).map((code, index) => <code key={`${code}:${index}`} className="mt-2 block select-all font-mono text-xs text-cyan-200">{code}</code>)}<a className="mt-3 inline-flex min-h-11 items-center text-xs text-cyan-300 underline underline-offset-4" href={`mailto:leokerpassos.leite@gmail.com?subject=${encodeURIComponent('Solicitação de exclusão de pedido musical')}&body=${encodeURIComponent(`Código(s) privado(s) do(s) pedido(s):\n${(batchPrivateCodes.length ? batchPrivateCodes : privateCode ? [privateCode] : []).join('\n')}`)}`}>Solicitar exclusão por e-mail</a></div>
+        <p className="text-xs text-zinc-400">A confirmação indica o recebimento. Pedidos VIP podem ser aprovados e enfileirados automaticamente; o recebimento ou a aprovação não confirmam reprodução.</p>
         <button type="button" onClick={openMyRequests} className="min-h-12 w-full rounded-full border border-cyan-300/40 px-4 text-sm font-bold text-cyan-100">Meus pedidos</button>
         <button type="button" onClick={() => { setReceiptVisible(false); setMessage('') }} className="min-h-12 w-full rounded-full bg-gradient-to-r from-cyan-400 via-fuchsia-500 to-pink-500 px-4 text-sm font-black text-[#080914] shadow-[0_0_22px_rgba(217,70,239,0.18)] transition hover:shadow-[0_0_30px_rgba(34,211,238,0.28)]">Pedir outra música</button>
       </section>}
@@ -258,9 +300,23 @@ function GuestMusicRequests({
         {message && !privateCode && <p role="status" aria-live="polite" className="rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-3 text-sm text-amber-100">{message}</p>}
       </section>}
 
-      {stage === 'results' && <ul className="space-y-2">{videos.map((video) => <li key={video.videoId}><button type="button" aria-pressed={selected?.videoId === video.videoId} onClick={() => setSelected(video)} className="flex min-h-[94px] w-full items-center gap-3 rounded-2xl border border-cyan-300/20 bg-[#090b18]/95 p-2 text-left transition hover:border-fuchsia-400/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-fuchsia-400">
-        <img src={video.thumbnail} alt="" loading="lazy" className="size-[76px] shrink-0 rounded-xl object-cover" /><span className="min-w-0 flex-1"><span className="line-clamp-2 block text-sm font-semibold leading-5 text-white">{video.title}</span><span className="mt-1 block truncate text-xs text-zinc-400">{video.channel}</span></span><span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full border-2 border-fuchsia-400 text-sm text-fuchsia-300">▶</span>
-      </button></li>)}</ul>}
+      {stage === 'results' && <ul className="space-y-2">{videos.map((video) => {
+        const inCart = cart.some((item) => item.videoId === video.videoId)
+        return <li key={video.videoId} className="flex items-center gap-2">
+          <button type="button" aria-pressed={selected?.videoId === video.videoId} onClick={() => setSelected(video)} className="flex min-h-[94px] min-w-0 flex-1 items-center gap-3 rounded-2xl border border-cyan-300/20 bg-[#090b18]/95 p-2 text-left transition hover:border-fuchsia-400/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-fuchsia-400">
+            <img src={video.thumbnail} alt="" loading="lazy" className="size-[76px] shrink-0 rounded-xl object-cover" /><span className="min-w-0 flex-1"><span className="line-clamp-2 block text-sm font-semibold leading-5 text-white">{video.title}</span><span className="mt-1 block truncate text-xs text-zinc-400">{video.channel}</span></span><span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full border-2 border-fuchsia-400 text-sm text-fuchsia-300">▶</span>
+          </button>
+          {multiRequestAllowed && <button type="button" onClick={() => toggleCart(video)} aria-pressed={inCart} aria-label={inCart ? `Remover ${video.title} do carrinho` : `Selecionar ${video.title}`} disabled={!inCart && cart.length >= 5} className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-xl border border-cyan-300/30 bg-[#090b18] text-cyan-100 disabled:opacity-40">{inCart ? <Check aria-hidden="true" /> : <ShoppingCart aria-hidden="true" />}</button>}
+        </li>
+      })}</ul>}
+      {multiRequestAllowed && message && !receiptVisible && <p role="alert" className="rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-3 text-sm text-amber-100">{message}</p>}
+
+      {multiRequestAllowed && cart.length > 0 && <section aria-label="Carrinho de pedidos" className="fixed inset-x-3 bottom-3 z-40 mx-auto max-w-xl rounded-2xl border border-cyan-300/35 bg-[#080914] p-3 shadow-[0_0_28px_rgba(34,211,238,0.16)] backdrop-blur sm:inset-x-auto sm:bottom-5 sm:w-[min(92vw,560px)] sm:p-4">
+        <div className="flex items-center justify-between gap-3"><p className="flex min-w-0 items-center gap-2 text-sm font-bold text-white"><ShoppingCart className="size-4 shrink-0 text-cyan-200" />Carrinho <span className="rounded-full bg-fuchsia-400/20 px-2 py-0.5 text-xs text-fuchsia-100">{cart.length}/5</span></p><button type="button" disabled={!acceptedLegal || busy} onClick={() => setConfirmCart(true)} className="min-h-10 shrink-0 rounded-full bg-gradient-to-r from-cyan-300 to-fuchsia-400 px-4 text-xs font-black text-night-950 disabled:opacity-50">Revisar e enviar</button></div>
+        <ul className="mt-2 grid max-h-24 gap-1 overflow-y-auto text-xs text-zinc-300 sm:max-h-32">{cart.map((video) => <li key={video.videoId} className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate">{video.title}</span><button type="button" aria-label={`Remover ${video.title} do carrinho`} onClick={() => toggleCart(video)} className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-300 hover:bg-white/10"><X className="size-4" /></button></li>)}</ul>
+      </section>}
+
+      {confirmCart && multiRequestAllowed && cart.length > 0 && <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4" role="presentation"><section role="dialog" aria-modal="true" aria-labelledby="multi-request-confirm-title" className="w-full max-w-md rounded-2xl border border-fuchsia-300/35 bg-[#090b18] p-5 shadow-2xl"><h2 id="multi-request-confirm-title" className="text-lg font-black text-white">Confirmar envio de {cart.length} músicas?</h2><p className="mt-2 text-sm leading-5 text-zinc-300">Cada faixa será enviada como um pedido individual e conta para o limite vigente da sala. Pedidos autorizados por VIP podem ser aprovados e enfileirados automaticamente; nenhuma aprovação garante reprodução.</p><div className="mt-5 flex gap-3"><button type="button" onClick={() => setConfirmCart(false)} disabled={busy} className="min-h-11 flex-1 rounded-full border border-white/15 text-sm font-semibold text-zinc-200">Voltar</button><button type="button" onClick={() => void sendCart()} disabled={busy || !acceptedLegal || !presenceOnline} className="min-h-11 flex-1 rounded-full bg-gradient-to-r from-cyan-300 to-fuchsia-400 text-sm font-black text-night-950 disabled:opacity-50">{busy ? 'Enviando…' : 'Confirmar envio'}</button></div></section></div>}
 
       {(stage === 'entry' || stage === 'results') && <details className="rounded-2xl border border-cyan-300/25 bg-night-950/80 p-4">
         <summary className="cursor-pointer text-sm font-semibold text-zinc-100">▶ &nbsp;Não encontrou? Faça um pedido manual</summary>
@@ -513,13 +569,14 @@ export function GuestRoomPage({ store: storeOverride, presenceStore }: GuestRoom
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-40 opacity-40" style={{ backgroundImage: 'repeating-linear-gradient(90deg, transparent 0 34px, rgba(236,72,153,.45) 35px, transparent 36px), repeating-linear-gradient(0deg, transparent 0 22px, rgba(34,211,238,.28) 23px, transparent 24px), linear-gradient(to top, rgba(217,70,239,.2), transparent)' }} />
       <div className="relative mx-auto max-w-md rounded-[1.75rem] border border-cyan-300/20 bg-[#070914]/95 p-4 shadow-[0_0_40px_rgba(217,70,239,0.11)] sm:p-6">
           {room.status === 'active' ? <GuestIdentityGate room={room} store={presenceStore}>
-            {(identity, presenceOnline, presenceError, retryPresence, identityPersisted) => <GuestMusicRequests
+            {(identity, presenceOnline, presenceError, retryPresence, identityPersisted, multiRequestAllowed) => <GuestMusicRequests
               room={room}
               guestIdentity={identity}
               presenceOnline={presenceOnline}
               presenceError={presenceError}
               retryPresence={retryPresence}
               identityPersisted={identityPersisted}
+              multiRequestAllowed={multiRequestAllowed}
               onSubmittingChange={setRequestSubmitting}
             />}
           </GuestIdentityGate> : <div className="space-y-4 rounded-2xl border border-amber-300/25 bg-amber-300/5 p-5 text-center"><span className="inline-flex rounded-full border border-amber-300/40 px-3 py-1 text-[9px] font-bold uppercase text-amber-200">Pausada</span><MusicIcon className="mx-auto size-8 text-amber-300" /><h1 className="text-xl font-bold text-white">Sala pausada</h1><p className="text-sm leading-6 text-amber-100">Sala indisponível: este evento está pausado no momento. Tente novamente mais tarde.</p><p className="font-mono text-sm text-cyan-200">{room.code} · {room.name}</p></div>}
