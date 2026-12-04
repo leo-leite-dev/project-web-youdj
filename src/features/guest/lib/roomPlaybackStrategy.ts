@@ -38,12 +38,9 @@ export function chooseNextTrack(
   const orderedCandidates = tracks
     .slice(currentIndex + 1)
     .filter(isPlayablePending)
-  const eligibleCandidates = orderedCandidates.length > 0
+  const candidates = orderedCandidates.length > 0
     ? orderedCandidates
     : tracks.filter(isPlayablePending)
-  const candidates = mode === 'mixer'
-    ? eligibleCandidates.filter((track) => track.source === 'request')
-    : eligibleCandidates
 
   if (candidates.length === 0) return { status: 'empty' }
 

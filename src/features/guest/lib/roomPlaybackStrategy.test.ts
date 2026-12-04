@@ -57,19 +57,27 @@ describe('chooseNextTrack', () => {
     })
   })
 
-  it('keeps Mixer choices within pending guest requests, excluding DJ-added tracks', () => {
-    const djTrack = { ...tracks[2]!, requestId: 'dj-track', source: 'dj' as const, genre: 'sertanejo' }
-    const request = { ...tracks[1]!, genre: 'rock' }
-    const fixture = [tracks[0]!, djTrack, request]
+  it('lets a DJ-added sertanejo track in fifth place skip unrelated queued tracks only in Mixer', () => {
+    const gusttavo: QueueTrack = { ...tracks[0]!, source: 'dj', title: 'Gusttavo Lima', genre: 'sertanejo' }
+    const queen: QueueTrack = { ...tracks[1]!, source: 'request', title: 'Queen', genre: 'rock' }
+    const unrelatedDj: QueueTrack = { ...tracks[2]!, requestId: 'pop', source: 'dj', genre: 'pop' }
+    const unrelatedGuest: QueueTrack = { ...tracks[2]!, requestId: 'unknown', source: 'request', genre: null }
+    const zeze: QueueTrack = { ...tracks[2]!, requestId: 'zeze', source: 'dj', title: 'Zeze Di Camargo & Luciano', genre: 'sertanejo' }
+    const queue = [gusttavo, queen, unrelatedDj, unrelatedGuest, zeze]
+    const snapshot = structuredClone(queue)
 
-    expect(chooseNextTrack(fixture, 'a', new Set(), 'mixer')).toEqual({
-      status: 'selected',
-      track: request,
-    })
-    expect(chooseNextTrack(fixture, 'a', new Set(), 'fifo')).toEqual({
-      status: 'selected',
-      track: djTrack,
-    })
+    expect(chooseNextTrack(queue, gusttavo.requestId, new Set(), 'mixer')).toEqual({ status: 'selected', track: zeze })
+    expect(chooseNextTrack(queue, gusttavo.requestId, new Set(), 'fifo')).toEqual({ status: 'selected', track: queen })
+    expect(chooseNextTrack(queue.slice(1), gusttavo.requestId, new Set([gusttavo.requestId]), 'mixer', gusttavo))
+      .toEqual({ status: 'selected', track: zeze })
+    expect(queue).toEqual(snapshot)
+  })
+
+  it('falls back to a DJ-added track in queue order if there is no compatible genre', () => {
+    const djTrack: QueueTrack = { ...tracks[1]!, source: 'dj', genre: 'rock' }
+    const request: QueueTrack = { ...tracks[2]!, genre: 'pop' }
+    expect(chooseNextTrack([tracks[0]!, djTrack, request], 'a', new Set(), 'mixer'))
+      .toEqual({ status: 'selected', track: djTrack })
   })
 
   it('falls back to the first unplayed queued request when the current item is last', () => {
