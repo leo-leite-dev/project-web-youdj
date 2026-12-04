@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getRoomErrorMessage } from '../../rooms/lib/roomErrors'
 import { createDjMusicQueueStore, type DjMusicQueueStore, type QueueTrack } from '../services/djMusicQueueStore'
 import type { YouTubePlayerFactory } from '../services/youtubeIframePlayer'
@@ -67,15 +67,18 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
         if (track.genre || !track.videoId) return track
         return { ...track, genre: classifyYoutubeGenre(track.artist) }
       })
-      setTracks((current) => JSON.stringify(current) === JSON.stringify(nextTracks) ? current : nextTracks)
-      setLoaded(true)
+      let nextPlayed: Set<string> | undefined
       if (queueStore.listPlayedRequestIds) {
         try {
-          setPlayedRequestIds(new Set(await queueStore.listPlayedRequestIds(roomId)))
+          nextPlayed = new Set(await queueStore.listPlayedRequestIds(roomId))
         } catch {
-          // Queue loading is independent from persistent history; the player keeps session history.
+          // Legacy deployments may not offer history; keep the last known IDs and local deduplication.
         }
       }
+      if (nextPlayed) setPlayedRequestIds((current) =>
+        current.size === nextPlayed.size && [...nextPlayed].every((id) => current.has(id)) ? current : nextPlayed)
+      setTracks((current) => JSON.stringify(current) === JSON.stringify(nextTracks) ? current : nextTracks)
+      setLoaded(true)
     }
     catch (cause) { if (!silent) setError(getRoomErrorMessage(cause, 'Não foi possível carregar a fila. Tente novamente.')) }
     finally { loadingRef.current = false; setLoading(false) }
@@ -99,9 +102,11 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     return () => window.clearTimeout(timer)
   }, [active, loaded, reload])
 
+  const playableTracks = useMemo(() => tracks.filter((track) => !playedRequestIds.has(track.requestId)), [tracks, playedRequestIds])
+
   useEffect(() => {
-    if (loaded) registerQueue?.(roomId, tracks, playbackMode, recordPlayed)
-  }, [loaded, playbackMode, recordPlayed, registerQueue, roomId, tracks])
+    if (loaded) registerQueue?.(roomId, playableTracks, playbackMode, recordPlayed)
+  }, [loaded, playableTracks, playbackMode, recordPlayed, registerQueue, roomId])
   useLayoutEffect(() => {
     if (!setFullView) return
     setFullView(roomId, active)
@@ -189,7 +194,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     </>}
     <div className={`room-queue-columns ${active ? '' : 'room-queue-columns--inactive'}`}>
     <div id="dj-playback-slot" className={`room-playback-slot ${active ? '' : 'room-playback-slot--mini'}`}>
-      {!hasGlobalPlayback && <DjQueuePlayer key="persistent-youtube-player" roomId={roomId} tracks={tracks} playbackMode={playbackMode} playerFactory={playerFactory} active={active} mode={active ? 'full' : 'mini'} onPlaybackQueueChange={handlePlaybackQueueChange} onTrackStarted={recordPlayed} />}
+      {!hasGlobalPlayback && <DjQueuePlayer key="persistent-youtube-player" roomId={roomId} tracks={playableTracks} playbackMode={playbackMode} playerFactory={playerFactory} active={active} mode={active ? 'full' : 'mini'} onPlaybackQueueChange={handlePlaybackQueueChange} onTrackStarted={recordPlayed} />}
     </div>
     {active && <aside className="room-queue-sidebar" aria-label="Fila e busca de músicas">
     <div className="room-upcoming-list">

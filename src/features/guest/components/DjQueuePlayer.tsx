@@ -54,10 +54,6 @@ function formatPlayerTime(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-function firstPlayableTrack(tracks: QueueTrack[]): QueueTrack | undefined {
-  return tracks.find((track) => validVideoId(track.videoId))
-}
-
 interface DjQueuePlayerProps {
   roomId: string
   tracks: QueueTrack[]
@@ -292,15 +288,7 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
       return
     }
     if (status === 'ended') {
-      const firstTrack = firstPlayableTrack(tracksRef.current)
-      if (!firstTrack) return
-      playedIdsRef.current.clear()
-      setPlayedIds(new Set())
-      try { window.sessionStorage.removeItem(playedStorageKey(roomId)) } catch { /* Session playback can continue without storage. */ }
-      currentIdRef.current = null
-      setCurrentId(null)
-      setCurrentTrack(null)
-      await loadTrack(firstTrack)
+      await advanceToNext()
       return
     }
     if (status !== 'idle') return
@@ -364,10 +352,10 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
   const nextTrackSelection = chooseNextTrack(tracks, currentId, playedIds, playbackMode, currentTrack)
   const nextTrack = nextTrackSelection.status === 'selected' ? nextTrackSelection.track : undefined
   const showPlayer = active || playerCreated || currentId !== null
-  const canStart = status === 'idle' && (nextTrack !== undefined || recoverableTrack !== undefined || firstPlayableTrack(tracks) !== undefined)
+  const canStart = status === 'idle' && (nextTrack !== undefined || recoverableTrack !== undefined && !playedIds.has(recoverableTrack.requestId) && validVideoId(recoverableTrack.videoId))
   const canContinue = status === 'paused' || status === 'error'
   const canRetryPlayer = status === 'error' && !playerCreated && recoverableTrack !== undefined
-  const primaryDisabled = status === 'loading' || !(canContinue && (nextTrack !== undefined || canRetryPlayer || recoverableTrack !== undefined) || canStart || status === 'ended' && firstPlayableTrack(tracks) !== undefined)
+  const primaryDisabled = status === 'loading' || !(canContinue && (nextTrack !== undefined || canRetryPlayer || recoverableTrack !== undefined) || canStart || status === 'ended' && nextTrack !== undefined)
   const displayTrack = recoverableTrack
   const title = displayTrack?.title ?? 'Nenhuma música selecionada'
 
@@ -467,7 +455,7 @@ export function DjQueuePlayer({ roomId, tracks, playerFactory = createYouTubeIfr
       </div>
       <div className="room-player-controls__actions">
         <button type="button" className="room-player-controls__start" onClick={() => void startOrResume()} disabled={primaryDisabled}>
-          <Play aria-hidden="true" />{status === 'loading' ? 'Carregando…' : canContinue ? 'Continuar fila' : status === 'ended' ? 'Reiniciar fila' : 'Iniciar reprodução'}
+          <Play aria-hidden="true" />{status === 'loading' ? 'Carregando…' : canContinue ? 'Continuar fila' : status === 'ended' ? 'Continuar fila' : 'Iniciar reprodução'}
         </button>
         <button type="button" className="room-player-controls__pause" onClick={pause} disabled={status !== 'playing'}>
           <Pause aria-hidden="true" />Pausar

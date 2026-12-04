@@ -123,6 +123,41 @@ describe('DjMusicQueueSection', () => {
     expect(screen.getByRole('button', { name: 'Mover Segunda para cima' })).toBeEnabled()
   })
 
+
+  it('waits for the room history and does not start a queued guest request already played in another session', async () => {
+    const harness = createPlayerHarness()
+    let resolveHistory!: (ids: string[]) => void
+    const history = new Promise<string[]>((resolve) => { resolveHistory = resolve })
+    const store: DjMusicQueueStore = {
+      listByRoom: vi.fn().mockResolvedValue(queue.slice(0, 2)),
+      listPlayedRequestIds: vi.fn().mockReturnValue(history),
+      addYoutubeTrack: vi.fn(),
+      reorder: vi.fn(),
+      remove: vi.fn(),
+    }
+    render(<DjMusicQueueSection roomId="room-history-replay" store={store} playerFactory={harness.playerFactory} />)
+    await waitFor(() => expect(store.listPlayedRequestIds).toHaveBeenCalled())
+    expect(screen.getByRole('button', { name: 'Iniciar reprodução' })).toBeDisabled()
+    resolveHistory(['request-a'])
+    await clickEnabledButton('Iniciar reprodução')
+    await waitFor(() => expect(harness.startedVideoIds()).toEqual(['abcdefghijl']))
+    expect(harness.playerFactory).not.toHaveBeenCalledWith(expect.anything(), 'abcdefghijk', expect.anything())
+  })
+
+  it('does not reset played IDs at queue end and starts a newly added item instead', async () => {
+    const harness = createPlayerHarness()
+    const { rerender } = render(<DjQueuePlayer roomId="room-ended-no-repeat" tracks={queue.slice(0, 1)} playerFactory={harness.playerFactory} />)
+    await clickEnabledButton('Iniciar reprodução')
+    await waitFor(() => expect(harness.startedVideoIds()).toEqual(['abcdefghijk']))
+    act(() => harness.callbacks()?.onStateChange('ended'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continuar fila' })).toBeDisabled())
+    expect(window.sessionStorage.getItem('youdj:played-queue:v2:room-ended-no-repeat')).toContain('request-a')
+    rerender(<DjQueuePlayer roomId="room-ended-no-repeat" tracks={queue.slice(0, 2)} playerFactory={harness.playerFactory} />)
+    await clickEnabledButton('Continuar fila')
+    expect(harness.player.loadVideoById).toHaveBeenCalledExactlyOnceWith('abcdefghijl')
+    expect(window.sessionStorage.getItem('youdj:played-queue:v2:room-ended-no-repeat')).toContain('request-a')
+  })
+
   it('does not present an initial load error as an empty queue', async () => {
     const store: DjMusicQueueStore = {
       listByRoom: vi.fn().mockRejectedValue(new Error('RPC unavailable')),
