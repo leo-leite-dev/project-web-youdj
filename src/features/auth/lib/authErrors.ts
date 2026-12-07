@@ -26,6 +26,11 @@ function getErrorCode(error: unknown): string | null {
   return error.code
 }
 
+export function isDuplicateSignUpError(error: unknown): boolean {
+  const code = getErrorCode(error)
+  return code === 'email_exists' || code === 'user_already_exists'
+}
+
 function isConnectionError(error: unknown): boolean {
   if (error instanceof TypeError) {
     return true

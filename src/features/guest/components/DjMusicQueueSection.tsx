@@ -31,6 +31,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
   const [playedTrackIds, setPlayedTrackIds] = useState<ReadonlySet<string>>(() => new Set())
   const [playedRequestIds, setPlayedRequestIds] = useState<ReadonlySet<string>>(() => new Set())
   const loadingRef = useRef(false)
+  const queueMutationVersionRef = useRef(0)
   const retiringTrackIdsRef = useRef(new Set<string>())
   const registerQueue = playback?.registerQueue
   const setFullView = playback?.setFullView
@@ -63,6 +64,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     try {
       const queueStore = storeRef.current ?? createDjMusicQueueStore()
       storeRef.current = queueStore
+      const mutationVersion = queueMutationVersionRef.current
       const nextTracks = (await queueStore.listByRoom(roomId)).map((track) => {
         if (track.genre || !track.videoId) return track
         return { ...track, genre: classifyYoutubeGenre(track.artist) }
@@ -75,9 +77,11 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
           // Legacy deployments may not offer history; keep the last known IDs and local deduplication.
         }
       }
-      if (nextPlayed) setPlayedRequestIds((current) =>
-        current.size === nextPlayed.size && [...nextPlayed].every((id) => current.has(id)) ? current : nextPlayed)
-      setTracks((current) => JSON.stringify(current) === JSON.stringify(nextTracks) ? current : nextTracks)
+      if (mutationVersion === queueMutationVersionRef.current) {
+        if (nextPlayed) setPlayedRequestIds((current) =>
+          current.size === nextPlayed.size && [...nextPlayed].every((id) => current.has(id)) ? current : nextPlayed)
+        setTracks((current) => JSON.stringify(current) === JSON.stringify(nextTracks) ? current : nextTracks)
+      }
       setLoaded(true)
     }
     catch (cause) { if (!silent) setError(getRoomErrorMessage(cause, 'Não foi possível carregar a fila. Tente novamente.')) }
@@ -142,7 +146,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     const currentTrack = tracks.find((track) => track.requestId === visibleCurrentTrackId)
     const next = [...historicalTracks, ...(currentTrack ? [currentTrack] : []), ...nextUpcoming]
     setBusy(true); setError(null)
-    try { await queueStore.reorder(roomId, next.map((track) => track.requestId)); setTracks(next) }
+    try { await queueStore.reorder(roomId, next.map((track) => track.requestId)); queueMutationVersionRef.current += 1; setTracks(next) }
     catch (cause) { setError(getRoomErrorMessage(cause, 'Não foi possível reordenar a fila.')); await reload() }
     finally { setBusy(false) }
   }
@@ -162,6 +166,7 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
     setBusy(true)
     try {
       const trackId = await queueStore.addYoutubeTrack(roomId, video.videoId)
+      queueMutationVersionRef.current += 1
       setTracks((current) => current.some((track) => track.requestId === trackId) ? current : [...current, {
         requestId: trackId,
         source: 'dj',
@@ -172,7 +177,6 @@ export function DjMusicQueueSection({ roomId, roomCode, store: override, playerF
         submittedUrl: null,
         guestName: 'DJ',
       }])
-      void reload(true)
     } catch (cause) {
       throw new Error(getDirectAddErrorMessage(cause), { cause })
     } finally {

@@ -5,7 +5,7 @@ import { AuthField } from '../../features/auth/components/AuthField'
 import { DjAuthShell } from '../../features/auth/components/DjAuthShell'
 import { GoogleAuthButton } from '../../features/auth/components/GoogleAuthButton'
 import { useAuth } from '../../features/auth/AuthContext'
-import { getAuthErrorMessage } from '../../features/auth/lib/authErrors'
+import { getAuthErrorMessage, isDuplicateSignUpError } from '../../features/auth/lib/authErrors'
 import {
   getDisplayNameError,
   getEmailError,
@@ -29,6 +29,10 @@ const initialErrors: SignUpErrors = {
   password: null,
 }
 
+function focusSignupFeedback(heading: HTMLHeadingElement | null) {
+  heading?.focus()
+}
+
 export function DjSignUpPage() {
   const { signUp, status } = useAuth()
   const navigate = useNavigate()
@@ -38,7 +42,7 @@ export function DjSignUpPage() {
   const [confirmation, setConfirmation] = useState('')
   const [errors, setErrors] = useState<SignUpErrors>(initialErrors)
   const [formError, setFormError] = useState<string | null>(null)
-  const [confirmationEmail, setConfirmationEmail] = useState<string | null>(null)
+  const [showNextSteps, setShowNextSteps] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   if (status === 'authenticated') {
@@ -76,18 +80,23 @@ export function DjSignUpPage() {
         password,
       })
 
-      if (result.needsEmailConfirmation) {
-        setConfirmationEmail(normalizeEmail(email))
-        setPassword('')
-        setConfirmation('')
-      } else {
+      if (!result.needsEmailConfirmation) {
         navigate('/dj/painel', { replace: true })
+        return
       }
     } catch (submitError) {
-      setFormError(getAuthErrorMessage(submitError))
+      if (!isDuplicateSignUpError(submitError)) {
+        setFormError(getAuthErrorMessage(submitError))
+        return
+      }
     } finally {
       setSubmitting(false)
     }
+
+    // A no-session response does not confirm delivery or distinguish new and existing accounts.
+    setShowNextSteps(true)
+    setPassword('')
+    setConfirmation('')
   }
 
   return (
@@ -95,17 +104,24 @@ export function DjSignUpPage() {
       panelTitle="Criar conta de DJ"
       panelDescription="Cadastre-se para acessar o painel e, futuramente, gerenciar suas salas."
     >
-      {confirmationEmail ? (
+      {showNextSteps ? (
         <div className="mt-6">
-          <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/5 p-5 text-center">
-            <span className="mx-auto grid size-11 place-items-center rounded-2xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-5 text-center">
+            <span className="mx-auto grid size-11 place-items-center rounded-2xl border border-white/10 bg-night-900 text-accent-300">
               <MailIcon className="size-5" />
             </span>
-            <h3 className="mt-4 text-sm font-semibold text-white">Confirme seu e-mail</h3>
-            <p className="mt-2 text-xs leading-5 text-zinc-400">
-              Enviamos um link de confirmação para{' '}
-              <span className="font-medium text-zinc-200">{confirmationEmail}</span>. Depois de
-              confirmar, volte e entre na área do DJ.
+            <h3
+              aria-describedby="dj-signup-next-steps"
+              className="mt-4 text-sm font-semibold text-white"
+              ref={focusSignupFeedback}
+              tabIndex={-1}
+            >
+              Próximos passos
+            </h3>
+            <p id="dj-signup-next-steps" className="mt-2 text-xs leading-5 text-zinc-400">
+              Se você receber um link de confirmação, use-o antes de entrar. Confira também a
+              pasta de spam. Se já tem uma conta, entre com o mesmo método de acesso: e-mail e
+              senha ou Google.
             </p>
           </div>
 

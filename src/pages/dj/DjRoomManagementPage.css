@@ -1780,6 +1780,22 @@
 .room-management-page:has(.room-queue-shell:not(.contents)) .room-youtube-search--expanded { min-height:0; flex:1 1 0; }
 .room-management-page:has(.room-queue-shell:not(.contents)) .room-youtube-search__results { min-height:0; flex:1 1 0; }
 
+@media (min-width:1101px) {
+  /* Keep one usable row per list; a short panel scrolls instead of clipping either list. */
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-management-panel { overflow-y:auto; }
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-queue-shell { display:flex; height:auto; flex-direction:column; overflow:visible; }
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-queue-columns { height:auto; grid-template-rows:minmax(min-content,1fr); }
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-upcoming-list,
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-youtube-search--expanded { min-height:min-content; }
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-upcoming-list ol { overscroll-behavior-y:auto; }
+  /* List length must not inflate the intrinsic height of the whole panel. */
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-upcoming-list ol,
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-youtube-search__results { min-height:5rem; contain:size; }
+
+  /* Reserve enough sidebar height for at least one usable, scrollable search result. */
+  .room-management-page:has(.room-queue-shell:not(.contents)) .room-youtube-search--expanded { flex:4 1 0; }
+}
+
 @media (max-width:1100px) {
   .dj-layout--rooms:has(.room-management-page) .dj-main--rooms {
     overflow-x:hidden;

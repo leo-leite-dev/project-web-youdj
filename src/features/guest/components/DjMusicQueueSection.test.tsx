@@ -78,6 +78,101 @@ describe('DjMusicQueueSection', () => {
     expect(playerFactory).not.toHaveBeenCalled()
   })
 
+  it('moves the second track to third place in the normal FIFO queue', async () => {
+    let persistedQueue = [...queue]
+    const reorder = vi.fn(async (_roomId: string, requestIds: string[]) => {
+      persistedQueue = requestIds
+        .map((requestId) => persistedQueue.find((track) => track.requestId === requestId))
+        .filter((track): track is (typeof queue)[number] => track !== undefined)
+    })
+    const store: DjMusicQueueStore = {
+      listByRoom: vi.fn().mockImplementation(async () => persistedQueue),
+      addYoutubeTrack: vi.fn(),
+      reorder,
+      remove: vi.fn(),
+    }
+    const view = render(<DjMusicQueueSection roomId="room-fifo-order" store={store} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mover Segunda para baixo' }))
+
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith('room-fifo-order', [
+      'request-a', 'request-c', 'request-b',
+    ]))
+    const visibleOrder = [...document.querySelectorAll('.room-upcoming-list ol > li .room-queue-track-copy > p:first-child')]
+      .map((title) => title.textContent)
+    expect(visibleOrder).toEqual(['Primeira', 'Terceira', 'Segunda'])
+
+    view.unmount()
+    render(<DjMusicQueueSection roomId="room-fifo-order" store={store} />)
+    await screen.findByRole('button', { name: 'Mover Segunda para cima' })
+    const reloadedOrder = [...document.querySelectorAll('.room-upcoming-list ol > li .room-queue-track-copy > p:first-child')]
+      .map((title) => title.textContent)
+    expect(reloadedOrder).toEqual(['Primeira', 'Terceira', 'Segunda'])
+  })
+
+  it('does not let an older queue read undo a confirmed second-to-third reorder', async () => {
+    let resolveStaleRefresh: ((tracks: typeof queue) => void) | undefined
+    const listByRoom = vi.fn()
+      .mockResolvedValueOnce(queue)
+      .mockImplementationOnce(() => new Promise<typeof queue>((resolve) => { resolveStaleRefresh = resolve }))
+    const reorder = vi.fn().mockResolvedValue(undefined)
+    const store: DjMusicQueueStore = {
+      listByRoom,
+      addYoutubeTrack: vi.fn(),
+      reorder,
+      remove: vi.fn(),
+    }
+    render(<DjMusicQueueSection roomId="room-order-stale-read" store={store} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mover Segunda para baixo' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar fila' }))
+    await waitFor(() => expect(resolveStaleRefresh).toBeTypeOf('function'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mover Segunda para baixo' }))
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith('room-order-stale-read', [
+      'request-a', 'request-c', 'request-b',
+    ]))
+    const queueList = document.querySelector('.room-upcoming-list')
+    expect(queueList?.querySelectorAll('ol > li')[1]).toHaveTextContent('Terceira')
+    expect(queueList?.querySelectorAll('ol > li')[2]).toHaveTextContent('Segunda')
+
+    await act(async () => {
+      resolveStaleRefresh?.(queue)
+      await Promise.resolve()
+    })
+    expect(queueList?.querySelectorAll('ol > li')[1]).toHaveTextContent('Terceira')
+    expect(queueList?.querySelectorAll('ol > li')[2]).toHaveTextContent('Segunda')
+  })
+
+  it('keeps a confirmed direct addition visible when the immediate queue read is stale', async () => {
+    const addYoutubeTrack = vi.fn().mockResolvedValue('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    const listByRoom = vi.fn().mockResolvedValue([])
+    const store: DjMusicQueueStore = {
+      listByRoom,
+      addYoutubeTrack,
+      reorder: vi.fn(),
+      remove: vi.fn(),
+    }
+    vi.spyOn(requestApi, 'searchGuestVideos').mockResolvedValue({
+      available: true,
+      videos: [{
+        videoId: 'abcdefghijk',
+        title: 'Confirmed direct addition',
+        channel: 'Queen',
+        thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+      }],
+    })
+
+    render(<DjMusicQueueSection roomId="room-direct-add-stale" roomCode="FESTA00001" store={store} />)
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar músicas no YouTube' }), { target: { value: 'Queen' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Adicionar à fila' }))
+
+    await waitFor(() => expect(addYoutubeTrack).toHaveBeenCalledWith('room-direct-add-stale', 'abcdefghijk'))
+    expect(await screen.findByText('Adicionada ao final da fila.')).toBeInTheDocument()
+    expect(document.querySelector('.room-upcoming-list')).toHaveTextContent('Confirmed direct addition')
+    expect(listByRoom).toHaveBeenCalledOnce()
+  })
+
   it('renders the persistent official player in the active room slot', async () => {
     const store: DjMusicQueueStore = { listByRoom: vi.fn().mockResolvedValue(queue), addYoutubeTrack: vi.fn(), reorder: vi.fn(), remove: vi.fn() }
     render(<DjPlaybackProvider><DjMusicQueueSection roomId="room-portal" roomCode="FESTA00001" store={store} /><DjPlaybackHost /></DjPlaybackProvider>)
