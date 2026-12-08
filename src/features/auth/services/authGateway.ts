@@ -1,10 +1,10 @@
-import type { Session, SupabaseClient, User } from '@supabase/supabase-js'
+import type { AuthChangeEvent, Session, SupabaseClient, User } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../../../integrations/supabase/client'
 import type { Database } from '../../../integrations/supabase/database.types'
 import type { AuthSession, AuthUser, SignUpInput } from '../authTypes'
 import { normalizeDisplayName } from '../lib/authValidation'
 
-export type AuthStateListener = (session: AuthSession | null) => void
+export type AuthStateListener = (session: AuthSession | null, event: AuthChangeEvent) => void
 
 export interface AuthGatewaySignUpResult {
   needsEmailConfirmation: boolean
@@ -22,11 +22,13 @@ export interface OAuthAuthorization {
 
 export interface AuthGateway {
   getSession: () => Promise<AuthSession | null>
+  requestPasswordReset: (email: string, redirectTo: string) => Promise<void>
   signInWithOAuth: (options: OAuthSignInOptions) => Promise<OAuthAuthorization>
   signInWithPassword: (email: string, password: string) => Promise<AuthSession>
   signOut: () => Promise<void>
   signUp: (input: SignUpInput) => Promise<AuthGatewaySignUpResult>
   subscribeToAuthState: (listener: AuthStateListener) => () => void
+  updatePassword: (password: string) => Promise<void>
 }
 
 function getMetadataDisplayName(user: User): string | null {
@@ -76,6 +78,14 @@ class SupabaseAuthGateway implements AuthGateway {
     }
 
     return data.session ? toAuthSession(data.session) : null
+  }
+
+  async requestPasswordReset(email: string, redirectTo: string): Promise<void> {
+    const { error } = await this.client.auth.resetPasswordForEmail(email, { redirectTo })
+
+    if (error) {
+      throw error
+    }
   }
 
   async signInWithOAuth(options: OAuthSignInOptions): Promise<OAuthAuthorization> {
@@ -141,9 +151,17 @@ class SupabaseAuthGateway implements AuthGateway {
     }
   }
 
+  async updatePassword(password: string): Promise<void> {
+    const { error } = await this.client.auth.updateUser({ password })
+
+    if (error) {
+      throw error
+    }
+  }
+
   subscribeToAuthState(listener: AuthStateListener): () => void {
-    const { data } = this.client.auth.onAuthStateChange((_event, session) => {
-      listener(session ? toAuthSession(session) : null)
+    const { data } = this.client.auth.onAuthStateChange((event, session) => {
+      listener(session ? toAuthSession(session) : null, event)
     })
 
     return () => {

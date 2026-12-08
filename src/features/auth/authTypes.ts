@@ -36,16 +36,19 @@ export type AuthStatus =
 export type ProfileStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 export interface AuthContextValue {
+  canRecoverPassword: boolean
   error: string | null
   profile: DjProfile | null
   profileError: string | null
   profileStatus: ProfileStatus
   refreshSession: () => void
+  requestPasswordReset: (email: string) => Promise<void>
   retryProfile: () => void
   signIn: (email: string, password: string) => Promise<void>
   signInWithGoogle: (destination?: string) => Promise<void>
   signOut: () => Promise<void>
   signUp: (input: SignUpInput) => Promise<SignUpResult>
   status: AuthStatus
+  updatePassword: (password: string) => Promise<void>
   user: AuthUser | null
 }

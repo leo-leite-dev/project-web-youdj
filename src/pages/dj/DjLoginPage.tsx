@@ -146,6 +146,15 @@ export function DjLoginPage() {
         </button>
       </form>
 
+      <p className="mt-4 text-center text-xs">
+        <Link
+          to="/dj/esqueci-senha"
+          className="min-h-11 inline-flex items-center font-semibold text-accent-300 hover:text-accent-200"
+        >
+          Esqueci minha senha
+        </Link>
+      </p>
+
       <div className="my-6 h-px bg-white/8" />
 
       <p className="text-center text-xs leading-5 text-zinc-500">

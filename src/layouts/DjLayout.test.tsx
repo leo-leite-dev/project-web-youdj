@@ -7,17 +7,20 @@ import { makeAuthUser, makeDjProfile } from '../test/authTestDoubles'
 import { DjLayout } from './DjLayout'
 
 const authValue: AuthContextValue = {
+  canRecoverPassword: false,
   error: null,
   profile: makeDjProfile(),
   profileError: null,
   profileStatus: 'ready',
   refreshSession: () => {},
+  requestPasswordReset: async () => {},
   retryProfile: () => {},
   signIn: async () => {},
   signInWithGoogle: async () => {},
   signOut: () => Promise.resolve(),
   signUp: async () => ({ needsEmailConfirmation: false }),
   status: 'authenticated',
+  updatePassword: async () => {},
   user: makeAuthUser(),
 }
 

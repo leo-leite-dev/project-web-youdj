@@ -30,17 +30,20 @@ function renderManagement(room: ManagedRoom, requestStore: DjRequestStore, prese
   }
   render(<MemoryRouter initialEntries={[`/dj/painel/salas/${room.id}`]}>
     <AuthContext.Provider value={{
+      canRecoverPassword: false,
       error: null,
       profile: null,
       profileError: null,
       profileStatus: 'idle',
       refreshSession: vi.fn(),
+      requestPasswordReset: vi.fn(),
       retryProfile: vi.fn(),
       signIn: vi.fn(),
       signInWithGoogle: vi.fn(),
       signOut: vi.fn(),
       signUp: vi.fn(),
       status: 'authenticated',
+      updatePassword: vi.fn(),
       user: { email: 'dj@example.com', id: 'dj-owner-a', isAnonymous: false, metadataDisplayName: 'DJ' },
     }}>
       <Routes><Route path="/dj/painel/salas/:roomId" element={<DjRoomManagementPage roomManagementStore={roomManagementStore} requestStore={requestStore} presenceStore={presenceStore} queueStore={queueStore} queuePlayerFactory={playerFactory} />} /></Routes>

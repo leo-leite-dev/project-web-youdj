@@ -99,6 +99,8 @@ Itens verificados no código atual:
 - Landing page com apresentação do produto, proposta de valor e chamadas para ação.
 - Cadastro e login de DJs com Supabase Auth, validação local, estados de erro/carregamento e
   confirmação de e-mail quando exigida pelo projeto.
+- Recuperação de senha do DJ por e-mail, com solicitação em `/dj/esqueci-senha` e redefinição em
+  `/dj/redefinir-senha`. Testada localmente com doubles; entrega de e-mail não validada.
 - Login com Google via `signInWithOAuth` nas telas de login e cadastro, com retorno ao destino
   pretendido e mensagens de cancelamento em português.
 - Sessão persistente observada por `AuthProvider`; logout e proteção de `/dj/painel`, incluindo
@@ -242,7 +244,7 @@ o estado remoto em modo somente leitura e resolver as migrations pendentes por a
 
 ### O que ainda não está implementado
 
-- Recuperação de senha e gestão de e-mail/senha.
+- Gestão de e-mail/senha fora do fluxo de recuperação.
 - Supabase Realtime; o painel atualiza pedidos por polling. O histórico de reprodução está
   implementado no código, mas sua migration/RPC remota ainda não está comprovada.
 - Vínculo manual de identidades (Google e e-mail/senha) quando o Supabase não faz o
@@ -809,7 +811,7 @@ pgTAP, incluindo a Etapa 4A, são executadas em cada Pull Request que altera `su
   a execução com duas contas reais ainda não foi feita).
 - Publicação do aplicativo Google OAuth, hoje em modo de teste no Google Cloud (restrito a
   usuários de teste), para uso geral.
-- Recuperação de senha e gestão de credenciais.
+- Validação da entrega e do retorno por e-mail da recuperação de senha em ambiente isolado.
 - Integração do Supabase Realtime aos fluxos da aplicação.
 - Disponibilidade em produção da gestão de pedidos, fila, busca YouTube, player e histórico: o
   código está implementado, mas depende das migrations/RPCs cujo estado remoto não está confirmado.

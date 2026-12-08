@@ -75,6 +75,8 @@ testáveis ficam em `features/*/lib`.
 | ----------------- | ---------- | -------------------------------------------------------- |
 | `/`               | Implementada | Apresentação, proposta de valor e CTAs.                |
 | `/dj`             | Implementada | Login de DJ via Supabase Auth (e-mail ou Google).       |
+| `/dj/esqueci-senha` | Implementada | Solicita instruções de recuperação por e-mail.           |
+| `/dj/redefinir-senha` | Implementada | Mostra o formulário após o evento de recuperação do SDK. |
 | `/dj/cadastro`    | Implementada | Cadastro de DJ; confirmação de e-mail ou Google.        |
 | `/dj/painel`      | Protegida   | Exige sessão não anônima e perfil carregado; resume as salas. |
 | `/dj/painel/salas` | Protegida  | Cria, lista, ativa/pausa e compartilha salas; exibe o DJ associado pelo perfil. |
@@ -377,8 +379,23 @@ chave pública pode ser usada no frontend.
   chamadas concorrentes e repetidas.
 - `/dj/painel` é envolvida por `RequireDjAuth`, que rejeita sessões sem usuário ou anônimas e só
   libera a área após o perfil ser carregado. A RLS da tabela continua sendo a autoridade real.
-- A implementação não fornece recuperação de senha, OAuth de outros provedores, autenticação de
-  convidados ou autorização para salas/pedidos.
+- O módulo de Auth não fornece OAuth de outros provedores, autenticação de convidados ou
+  autorização para salas/pedidos.
+
+### Recuperação de senha do DJ
+
+- `AuthGateway` solicita o link via `resetPasswordForEmail` com retorno para
+  `<origem>/dj/redefinir-senha`; essa URL deve estar autorizada pelo Supabase Auth no ambiente. A
+  interface não confirma existência de conta nem exibe mensagens brutas do provedor.
+- O formulário de redefinição depende do evento `PASSWORD_RECOVERY` fornecido pelo SDK para a
+  sessão não anônima atual. O estado é mantido apenas em memória e descartado ao trocar de conta,
+  sair ou concluir a atualização. Se o retorno não estabelecer a recuperação (por exemplo, após
+  um link expirado ou recarregar a página depois de o SDK consumir o link), a interface oferece
+  solicitar outro. O controle do formulário não substitui a autorização de `updateUser` no Supabase.
+- Testes locais cobrem o contrato com o SDK usando transporte simulado, as telas e a regressão de
+  login/cadastro. Envio, link e configuração de redirecionamento ponta a ponta não foram validados.
+  A entrega não altera schema nem configuração remota; reverter o patch remove apenas o código e
+  testes da funcionalidade, sem desfazer senhas eventualmente alteradas pelo Supabase.
 
 ### Login com Google
 

@@ -9,17 +9,20 @@ import { DjRoomsPage } from './DjRoomsPage'
 
 function makeAuthValue(signOut: AuthContextValue['signOut'] = () => Promise.resolve()): AuthContextValue {
   return {
+    canRecoverPassword: false,
     error: null,
     profile: makeDjProfile(),
     profileError: null,
     profileStatus: 'ready',
     refreshSession: () => {},
+    requestPasswordReset: async () => {},
     retryProfile: () => {},
     signIn: async () => {},
     signInWithGoogle: async () => {},
     signOut,
     signUp: async () => ({ needsEmailConfirmation: false }),
     status: 'authenticated',
+    updatePassword: async () => {},
     user: makeAuthUser(),
   }
 }

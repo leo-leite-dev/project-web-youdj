@@ -7,13 +7,17 @@ import { createSupabaseDjProfileStore } from './djProfileStore'
 const userId = '11111111-1111-4111-8111-111111111111'
 const projectUrl = 'https://example.supabase.co'
 const publishableKey = 'sb_publishable_test'
+let testClientNumber = 0
 
 function createTestClient(fetcher: typeof fetch) {
+  testClientNumber += 1
+
   return createClient<Database>(projectUrl, publishableKey, {
     auth: {
       autoRefreshToken: false,
       detectSessionInUrl: false,
       persistSession: false,
+      storageKey: `test-auth-${testClientNumber}`,
     },
     global: { fetch: fetcher },
   })
@@ -28,6 +32,80 @@ function getUrl(input: RequestInfo | URL): string {
 }
 
 describe('Supabase adapters', () => {
+  it('requests a password reset through Supabase with the configured return URL', async () => {
+    let requestUrl = ''
+    let requestBody: unknown
+    const gateway = createSupabaseAuthGateway(
+      createTestClient(async (input, init) => {
+        requestUrl = getUrl(input)
+        requestBody = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+
+        return new Response('{}', {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        })
+      }),
+    )
+
+    await gateway.requestPasswordReset('dj@example.com', 'http://localhost:3000/dj/redefinir-senha')
+
+    expect(requestUrl).toContain('/auth/v1/recover')
+    expect(requestUrl).toContain(
+      `redirect_to=${encodeURIComponent('http://localhost:3000/dj/redefinir-senha')}`,
+    )
+    expect(requestBody).toMatchObject({ email: 'dj@example.com' })
+  })
+
+  it('updates the password through the authenticated Supabase user endpoint', async () => {
+    const requests: Array<{ method: string; url: string; body: unknown }> = []
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = getUrl(input)
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+      requests.push({ method, url, body })
+
+      return new Response(
+        JSON.stringify({
+          id: userId,
+          aud: 'authenticated',
+          role: 'authenticated',
+          email: 'dj@example.com',
+          phone: '',
+          app_metadata: { provider: 'email', providers: ['email'] },
+          user_metadata: {},
+          identities: [],
+          created_at: '2026-11-02T12:00:00.000Z',
+          updated_at: '2026-11-02T12:00:00.000Z',
+        }),
+        {
+          headers: { 'Content-Type': 'application/json' },
+          status: 200,
+        },
+      )
+    }
+    const client = createTestClient(fetcher)
+    const tokenPayload = btoa(
+      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, sub: userId }),
+    )
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', '')
+    const accessToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${tokenPayload}.test-signature`
+
+    const { error: sessionError } = await client.auth.setSession({
+      access_token: accessToken,
+      refresh_token: 'test-refresh-token',
+    })
+    expect(sessionError).toBeNull()
+
+    const gateway = createSupabaseAuthGateway(client)
+    await gateway.updatePassword('nova-senha-segura')
+
+    const updateRequest = requests.find(({ method }) => method === 'PUT')
+    expect(updateRequest?.url).toContain('/auth/v1/user')
+    expect(updateRequest?.body).toMatchObject({ password: 'nova-senha-segura' })
+  })
+
   it('sends signup metadata without overriding the configured confirmation redirect', async () => {
     let signupUrl = ''
     let requestBody: unknown

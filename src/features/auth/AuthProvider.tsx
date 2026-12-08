@@ -34,6 +34,7 @@ interface AuthProviderProps {
 }
 
 interface SessionState {
+  canRecoverPassword: boolean
   error: string | null
   status: AuthStatus
   user: AuthUser | null
@@ -52,11 +53,13 @@ function createUnavailableAuthGateway(error: unknown): AuthGateway {
 
   return {
     getSession: reject,
+    requestPasswordReset: reject,
     signInWithOAuth: reject,
     signInWithPassword: reject,
     signOut: reject,
     signUp: reject,
     subscribeToAuthState: () => () => undefined,
+    updatePassword: reject,
   }
 }
 
@@ -71,16 +74,16 @@ function createUnavailableProfileStore(error: unknown): DjProfileStore {
   }
 }
 
-function toSessionState(session: AuthSession | null): SessionState {
+function toSessionState(session: AuthSession | null, canRecoverPassword = false): SessionState {
   if (!session) {
-    return { error: null, status: 'unauthenticated', user: null }
+    return { canRecoverPassword: false, error: null, status: 'unauthenticated', user: null }
   }
 
   if (session.user.isAnonymous) {
-    return { error: null, status: 'anonymous', user: session.user }
+    return { canRecoverPassword: false, error: null, status: 'anonymous', user: session.user }
   }
 
-  return { error: null, status: 'authenticated', user: session.user }
+  return { canRecoverPassword, error: null, status: 'authenticated', user: session.user }
 }
 
 export function AuthProvider({
@@ -115,6 +118,7 @@ export function AuthProvider({
     },
   )
   const [sessionState, setSessionState] = useState<SessionState>({
+    canRecoverPassword: false,
     error: null,
     status: 'loading',
     user: null,
@@ -129,7 +133,7 @@ export function AuthProvider({
     let receivedAuthEvent = false
     const initialMutationVersion = authMutationVersion.current
 
-    const unsubscribe = gateway.subscribeToAuthState((session) => {
+    const unsubscribe = gateway.subscribeToAuthState((session, event) => {
       receivedAuthEvent = true
       authMutationVersion.current += 1
 
@@ -137,7 +141,13 @@ export function AuthProvider({
         return
       }
 
-      setSessionState(toSessionState(session))
+      setSessionState((current) =>
+        toSessionState(
+          session,
+          event === 'PASSWORD_RECOVERY' ||
+            (current.canRecoverPassword && current.user?.id === session?.user.id),
+        ),
+      )
 
       if (!session) {
         setProfileResult(null)
@@ -167,6 +177,7 @@ export function AuthProvider({
         }
 
         setSessionState({
+          canRecoverPassword: false,
           error: getAuthErrorMessage(error),
           status: 'error',
           user: null,
@@ -220,6 +231,30 @@ export function AuthProvider({
       setSessionState(toSessionState(session))
     },
     [gateway],
+  )
+
+  const requestPasswordReset = useCallback(
+    async (email: string) => {
+      const redirectTo = new URL('/dj/redefinir-senha', window.location.origin).toString()
+      await gateway.requestPasswordReset(normalizeEmail(email), redirectTo)
+    },
+    [gateway],
+  )
+
+  const updatePassword = useCallback(
+    async (password: string) => {
+      if (!sessionState.canRecoverPassword) {
+        throw new Error('A sessão de recuperação não está disponível.')
+      }
+
+      await gateway.updatePassword(password)
+      setSessionState((current) =>
+        current.canRecoverPassword && current.user?.id === sessionState.user?.id
+          ? { ...current, canRecoverPassword: false }
+          : current,
+      )
+    },
+    [gateway, sessionState.canRecoverPassword, sessionState.user?.id],
   )
 
   const signUp = useCallback(
@@ -279,13 +314,13 @@ export function AuthProvider({
     await gateway.signOut()
     authMutationVersion.current += 1
     setProfileResult(null)
-    setSessionState({ error: null, status: 'unauthenticated', user: null })
+    setSessionState(toSessionState(null))
   }, [gateway])
 
   const refreshSession = useCallback(() => {
     authMutationVersion.current += 1
     setProfileResult(null)
-    setSessionState({ error: null, status: 'loading', user: null })
+    setSessionState({ canRecoverPassword: false, error: null, status: 'loading', user: null })
     setSessionAttempt((attempt) => attempt + 1)
   }, [])
 
@@ -312,17 +347,20 @@ export function AuthProvider({
 
   const value = useMemo<AuthContextValue>(
     () => ({
+      canRecoverPassword: sessionState.canRecoverPassword,
       error: sessionState.error,
       profile,
       profileError,
       profileStatus,
       refreshSession,
+      requestPasswordReset,
       retryProfile,
       signIn,
       signInWithGoogle,
       signOut,
       signUp,
       status: sessionState.status,
+      updatePassword,
       user: sessionState.user,
     }),
     [
@@ -330,7 +368,9 @@ export function AuthProvider({
       profileError,
       profileStatus,
       refreshSession,
+      requestPasswordReset,
       retryProfile,
+      sessionState.canRecoverPassword,
       sessionState.error,
       sessionState.status,
       sessionState.user,
@@ -338,6 +378,7 @@ export function AuthProvider({
       signInWithGoogle,
       signOut,
       signUp,
+      updatePassword,
     ],
   )
 

@@ -9,6 +9,10 @@ versionamento semântico.
 
 ### Adicionado
 
+- Recuperação de senha do DJ por e-mail, com resposta condicional, validação da nova senha e
+  confirmação somente após resposta do Supabase. A URL de retorno precisa estar autorizada no
+  ambiente; os testes locais não enviam e-mail.
+
 - Seletor de modo de reprodução por sala, owner-only no painel e na RPC, com `fifo` como padrão. Mixer escolhe deterministicamente dentre a fila pelo gênero local: para vídeos YouTube, um classificador conservador usa correspondência exata do canal/artista conhecido (incluindo Gusttavo Lima e Zezé Di Camargo & Luciano); entradas manuais e artistas desconhecidos ficam sem classificação. A família Sertanejo inclui Sertanejo, Sertanejo universitário e Sertanejo raiz; gêneros ausentes ou sem correspondência usam o primeiro item da fila. Ao iniciar reprodução, somente o item tocado é retirado, sem reordenar os restantes. Nenhuma busca adicional ou faixa externa é usada. As migrations de modo e metadados/retirada estão versionadas e ainda requerem aplicação por ambiente.
 
 - Carrinho discreto para seleção e envio de até cinco músicas em pedidos individuais, disponível somente a convidados VIP ativos validados por credencial server-side. Busca nova preserva a seleção; remoção, revisão e comprovantes por item são suportados. Cada envio continua sujeito ao limite existente de 5 pedidos/IP/10 minutos; a migration `20261119000000_guest_vip_multi_request_gate.sql` deve ser aplicada em cada ambiente antes da ativação; em produção, a função e suas permissões foram verificadas. Não há role/conta de convidado cadastrado implementada no fluxo atual.

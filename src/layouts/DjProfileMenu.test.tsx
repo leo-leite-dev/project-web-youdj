@@ -11,17 +11,20 @@ describe('DjProfileMenu', () => {
   it('keeps the existing sign-out action and closes with Escape', () => {
     const signOut = vi.fn(async () => {})
     const authValue: AuthContextValue = {
+      canRecoverPassword: false,
       error: null,
       profile: makeDjProfile(),
       profileError: null,
       profileStatus: 'ready',
       refreshSession: () => {},
+      requestPasswordReset: async () => {},
       retryProfile: () => {},
       signIn: async () => {},
       signInWithGoogle: async () => {},
       signOut,
       signUp: async () => ({ needsEmailConfirmation: false }),
       status: 'authenticated',
+      updatePassword: async () => {},
       user: makeAuthUser(),
     }
 
@@ -50,17 +53,20 @@ describe('DjProfileMenu', () => {
     }))
 
     const authValue: AuthContextValue = {
+      canRecoverPassword: false,
       error: null,
       profile: makeDjProfile(),
       profileError: null,
       profileStatus: 'ready',
       refreshSession: () => {},
+      requestPasswordReset: async () => {},
       retryProfile: () => {},
       signIn: async () => {},
       signInWithGoogle: async () => {},
       signOut: async () => {},
       signUp: async () => ({ needsEmailConfirmation: false }),
       status: 'authenticated',
+      updatePassword: async () => {},
       user: makeAuthUser(),
     }
 

@@ -1,3 +1,4 @@
+import type { AuthChangeEvent } from '@supabase/supabase-js'
 import type {
   AuthSession,
   AuthUser,
@@ -40,48 +41,56 @@ interface FakeAuthGatewayOptions {
   getSessionError?: unknown
   oauthError?: unknown
   oauthUrl?: string
+  passwordResetError?: unknown
   session?: AuthSession | null
   signInError?: unknown
   signInSession?: AuthSession
   signOutError?: unknown
   signUpError?: unknown
   signUpResult?: AuthGatewaySignUpResult
+  updatePasswordError?: unknown
 }
 
 export class FakeAuthGateway implements AuthGateway {
   readonly oauthCalls: OAuthSignInOptions[] = []
   readonly oauthUrl: string
+  readonly passwordResetCalls: Array<{ email: string; redirectTo: string }> = []
   readonly signInCalls: Array<{ email: string; password: string }> = []
   readonly signUpCalls: SignUpInput[] = []
   signOutCalls = 0
+  readonly updatePasswordCalls: string[] = []
 
   private session: AuthSession | null
   private readonly getSessionError?: unknown
   private readonly listeners = new Set<AuthStateListener>()
   private readonly oauthError?: unknown
+  private readonly passwordResetError?: unknown
   private readonly signInError?: unknown
   private readonly signInSession?: AuthSession
   private readonly signOutError?: unknown
   private readonly signUpError?: unknown
   private readonly signUpResult?: AuthGatewaySignUpResult
+  private readonly updatePasswordError?: unknown
 
   constructor(options: FakeAuthGatewayOptions = {}) {
     this.session = options.session ?? null
     this.getSessionError = options.getSessionError
     this.oauthError = options.oauthError
+    this.passwordResetError = options.passwordResetError
     this.oauthUrl = options.oauthUrl ?? 'https://example.supabase.co/auth/v1/authorize?provider=google'
     this.signInError = options.signInError
     this.signInSession = options.signInSession
     this.signOutError = options.signOutError
     this.signUpError = options.signUpError
     this.signUpResult = options.signUpResult
+    this.updatePasswordError = options.updatePasswordError
   }
 
-  emit(session: AuthSession | null) {
+  emit(session: AuthSession | null, event: AuthChangeEvent = session ? 'SIGNED_IN' : 'SIGNED_OUT') {
     this.session = session
 
     for (const listener of this.listeners) {
-      listener(session)
+      listener(session, event)
     }
   }
 
@@ -101,6 +110,14 @@ export class FakeAuthGateway implements AuthGateway {
     }
 
     return { url: this.oauthUrl }
+  }
+
+  async requestPasswordReset(email: string, redirectTo: string): Promise<void> {
+    this.passwordResetCalls.push({ email, redirectTo })
+
+    if (this.passwordResetError) {
+      throw this.passwordResetError
+    }
   }
 
   async signInWithPassword(email: string, password: string): Promise<AuthSession> {
@@ -147,6 +164,14 @@ export class FakeAuthGateway implements AuthGateway {
     }
 
     this.emit(null)
+  }
+
+  async updatePassword(password: string): Promise<void> {
+    this.updatePasswordCalls.push(password)
+
+    if (this.updatePasswordError) {
+      throw this.updatePasswordError
+    }
   }
 
   subscribeToAuthState(listener: AuthStateListener): () => void {

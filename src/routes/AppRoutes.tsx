@@ -4,6 +4,8 @@ import { DjLayout } from '../layouts/DjLayout'
 import { PublicLayout } from '../layouts/PublicLayout'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { DjLoginPage } from '../pages/dj/DjLoginPage'
+import { DjPasswordResetPage } from '../pages/dj/DjPasswordResetPage'
+import { DjPasswordResetRequestPage } from '../pages/dj/DjPasswordResetRequestPage'
 import { DjRoomManagementPage } from '../pages/dj/DjRoomManagementPage'
 import { DjRoomsPage } from '../pages/dj/DjRoomsPage'
 import { DjSignUpPage } from '../pages/dj/DjSignUpPage'
@@ -18,6 +20,8 @@ export function AppRoutes() {
       <Route element={<PublicLayout />}>
         <Route index element={<HomePage />} />
         <Route path="dj" element={<DjLoginPage />} />
+        <Route path="dj/esqueci-senha" element={<DjPasswordResetRequestPage />} />
+        <Route path="dj/redefinir-senha" element={<DjPasswordResetPage />} />
         <Route path="dj/cadastro" element={<DjSignUpPage />} />
         <Route path="sala/:roomCode" element={<GuestRoomPage />} />
         <Route path="termos-de-uso" element={<TermsPage />} />
